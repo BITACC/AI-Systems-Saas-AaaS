@@ -241,6 +241,52 @@ class GrowthAaaSTests(unittest.TestCase):
         self.assertIn("SERIAL PRIMARY KEY", pg_sql)
         self.assertIn("WHERE name = %s", pg_sql)
 
+    def test_admin_create_organization_and_tenant_account(self):
+        h_collab = {"X-Growth-Token": "collab-secret-456"}
+        h_admin = {"X-Growth-Token": "admin-secret-123"}
+
+        # Collaborator cannot create organizations
+        self.assertEqual(
+            self.client.post("/api/admin/organizations", json={"slug": "acme", "name": "Acme"}, headers=h_collab).status_code,
+            403,
+        )
+
+        # Admin creates org + initial tenant-locked password inside isolated temp dir
+        temp_biz_dir = self.tmp_path / "businesses"
+        temp_biz_dir.mkdir()
+        temp_env = self.tmp_path / ".env"
+        with patch.object(config, "BUSINESSES_DIR", temp_biz_dir), patch.object(server, "_env_path", return_value=temp_env):
+            # Invalid slug rejected
+            self.assertEqual(
+                self.client.post("/api/admin/organizations", json={"slug": "../evil", "name": "Evil"}, headers=h_admin).status_code,
+                400,
+            )
+            # Valid creation succeeds
+            res = self.client.post(
+                "/api/admin/organizations",
+                json={
+                    "slug": "acme_demo",
+                    "name": "Acme Demo",
+                    "business_model": "saas_product",
+                    "website": "https://acme.example.com",
+                    "initial_account_password": "acme-pass-777",
+                },
+                headers=h_admin,
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            body = res.json()
+            self.assertEqual(body["slug"], "acme_demo")
+            self.assertTrue(body["account_created"])
+            self.assertTrue((temp_biz_dir / "acme_demo" / "business.yaml").exists())
+            self.assertTrue((temp_biz_dir / "acme_demo" / "data" / "growth.db").exists())
+
+            # Duplicate slug returns 409
+            dup = self.client.post("/api/admin/organizations", json={"slug": "acme_demo", "name": "Dup"}, headers=h_admin)
+            self.assertEqual(dup.status_code, 409)
+
+            # New tenant-locked password is blocked from spg (403)
+            self.assertEqual(self.client.get("/api/spg/summary", headers={"X-Growth-Token": "acme-pass-777"}).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

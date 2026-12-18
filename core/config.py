@@ -97,6 +97,48 @@ def load_business(slug: str) -> BusinessConfig:
     )
 
 
+def create_business(
+    slug: str,
+    name: str,
+    business_model: str = "deeptech_consultancy_software",
+    website: str = "",
+    email: str = "",
+    location: str = "",
+    tone_of_voice: str = "Executive, concise, evidence-led",
+    forbidden_public_terms: list[str] | None = None,
+    excluded_countries: list[str] | None = None,
+    active_modules: list[str] | None = None,
+) -> BusinessConfig:
+    """Safely creates a new isolated organization directory and business.yaml."""
+    clean_slug = (slug or "").strip().lower()
+    if not SLUG_RE.match(clean_slug) or clean_slug.startswith("_"):
+        raise ValueError("Slug must start with a letter/digit and contain only lowercase a-z, 0-9, _ or -")
+    base = BUSINESSES_DIR.resolve()
+    biz_dir = (BUSINESSES_DIR / clean_slug).resolve()
+    if not biz_dir.is_relative_to(base):
+        raise ValueError("Invalid organization slug path")
+    cfg_path = biz_dir / "business.yaml"
+    if cfg_path.exists():
+        raise FileExistsError(f"Organization '{clean_slug}' already exists")
+    (biz_dir / "data").mkdir(parents=True, exist_ok=True)
+    doc = {
+        "name": (name or clean_slug).strip(),
+        "legal_name": (name or clean_slug).strip(),
+        "business_model": (business_model or "generic").strip(),
+        "website": (website or "").strip(),
+        "email": (email or "").strip(),
+        "location": (location or "").strip(),
+        "tone_of_voice": (tone_of_voice or "Executive, concise").strip(),
+        "active_modules": active_modules or ["seo_geo", "search_console_ga4", "cro", "content", "social", "crm"],
+        "guardrails": {
+            "forbidden_public_terms": [t.strip() for t in (forbidden_public_terms or []) if t.strip()],
+            "excluded_countries": [c.strip() for c in (excluded_countries or []) if c.strip()],
+        },
+    }
+    cfg_path.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return load_business(clean_slug)
+
+
 def assert_guardrails(cfg: BusinessConfig, text: str, country: str = "") -> None:
     """Hard gate: blocks forbidden public terms (e.g. OEMs, internal solver libraries, unverified claims) and excluded countries."""
     lower_text = (text or "").lower()

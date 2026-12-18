@@ -793,6 +793,28 @@ async function saveKeys(){
   openSection('connect');
 }
 
+async function createOrg(){
+  const slug = (document.getElementById('org_slug')?.value || '').trim().toLowerCase();
+  const name = (document.getElementById('org_name')?.value || '').trim();
+  if(!slug || !name){ showToast('Enter both Organization Slug and Name.'); return; }
+  const payload = {
+    slug,
+    name,
+    business_model: document.getElementById('org_model')?.value || 'deeptech_consultancy_software',
+    website: (document.getElementById('org_website')?.value || '').trim(),
+    email: (document.getElementById('org_email')?.value || '').trim(),
+    forbidden_public_terms: (document.getElementById('org_forbidden')?.value || '').split(',').map(s=>s.trim()).filter(Boolean),
+    excluded_countries: (document.getElementById('org_excluded')?.value || '').split(',').map(s=>s.trim()).filter(Boolean),
+    initial_account_password: (document.getElementById('org_pwd')?.value || '').trim(),
+  };
+  const r = await fetch('/api/admin/organizations', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+  }).then(x=>x.json());
+  if(r.detail){ showToast('Error: ' + r.detail); return; }
+  showToast(`Organization '${r.name}' (${r.slug}) created!` + (r.account_created ? ' Tenant-locked login added.' : ''));
+  setTimeout(()=>{ window.location.href = '/?business=' + encodeURIComponent(r.slug); }, 800);
+}
+
 async function approveProposal(id, hash){
   const r = await fetch(`/api/${SLUG}/agent/proposals/${id}/approve`, {
     method:'POST', headers:{'Content-Type':'application/json'},
@@ -833,11 +855,54 @@ async function openSection(tab, navEl){
     proposals_quotes:'Quotes & Deals', suppliers_internal:'Suppliers (Admin)', supplier_quotes:'Supplier Quotes (Admin)',
     freight_rates:'Freight Rates (Admin)', seo_audits:'SEO & GEO Audits', gsc_wins:'GSC Quick Wins',
     cro_experiments:'CRO Experiments', content_pipeline:'Content Pipeline', social_posts:'Social Calendar',
-    market_intel:'Market Intel', guide:'Guide & Compliance Rules', connect:'Channels & Keys'
+    market_intel:'Market Intel', guide:'Guide & Compliance Rules', connect:'Channels & Keys', orgs:'Organizations & Accounts'
   };
   document.getElementById('pageTitle').innerText = `${BIZ_NAME} — ${labelMap[tab] || tab}`;
   const view = document.getElementById('view');
   view.innerHTML = '<div class="panel-card" style="color:var(--muted)">Loading...</div>';
+
+  if(tab === 'orgs'){
+    const b = await fetch('/api/businesses').then(x=>x.json());
+    const list = b.businesses || [];
+    const orgCards = list.map(o => `
+      <div class="prop-card" style="margin-bottom:10px">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <b>${escapeHtml(o.name)}</b>
+            <span class="pill">${escapeHtml(o.slug)}</span>
+            <span class="pill ok">${escapeHtml(o.business_model)}</span>
+          </div>
+          <div class="prop-meta">${escapeHtml(o.website || 'No website set')} &middot; Modules: ${escapeHtml((o.active_modules || []).join(', '))}</div>
+        </div>
+        <div><a class="btn btn-ghost" href="/?business=${encodeURIComponent(o.slug)}">Open Workspace</a></div>
+      </div>`).join('');
+    view.innerHTML = `
+      <div class="panel-card" style="margin-bottom:16px">
+        <h3>Create New Organization (Admin Only)</h3>
+        <div style="color:var(--muted);font-size:12.5px;margin-bottom:14px">Creates an isolated organization directory, initializes its SQLite WAL / PostgreSQL database, and optionally issues a tenant-locked client password.</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px">
+          <input class="fld" id="org_slug" placeholder="Slug (e.g. acme_corp — lowercase)">
+          <input class="fld" id="org_name" placeholder="Organization Name (e.g. Acme Corp)">
+          <select class="flt" id="org_model">
+            <option value="deeptech_consultancy_software">deeptech_consultancy_software</option>
+            <option value="b2b_physical_export">b2b_physical_export</option>
+            <option value="saas_product">saas_product</option>
+            <option value="agency">agency</option>
+          </select>
+          <input class="fld" id="org_website" placeholder="Website (https://...)">
+          <input class="fld" id="org_email" placeholder="Contact Email">
+          <input class="fld" id="org_forbidden" placeholder="Forbidden terms (comma-separated)">
+          <input class="fld" id="org_excluded" placeholder="Excluded countries (comma-separated)">
+          <input class="fld" id="org_pwd" type="password" placeholder="Optional initial client password">
+        </div>
+        <button class="btn" type="button" style="margin-top:14px" onclick="createOrg()">Create Organization</button>
+      </div>
+      <div class="panel-card">
+        <h3>Active Organizations (${list.length})</h3>
+        ${orgCards || '<div style="color:var(--muted)">No organizations yet.</div>'}
+      </div>`;
+    return;
+  }
 
   if(tab === 'approvals'){
     const r = await fetch(`/api/${SLUG}/agent/proposals`).then(x=>x.json());
@@ -1041,6 +1106,11 @@ def render_dashboard_html(cfg, slugs: list[str], role: str) -> str:
             f'<span class="nav-left">{lock_svg}Supplier Quotes</span><span class="nav-cnt" id="cnt_supplier_quotes">-</span></div>'
             f'<div class="nav-item" data-tab="freight_rates" onclick="openSection(\'freight_rates\',this)">'
             f'<span class="nav-left">{lock_svg}Freight Rates</span><span class="nav-cnt" id="cnt_freight_rates">-</span></div>'
+        )
+        org_svg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9h.01"/><path d="M9 13h.01"/><path d="M9 17h.01"/></svg>'
+        admin_system_nav = (
+            f'<div class="nav-item" data-tab="orgs" onclick="openSection(\'orgs\',this)">'
+            f'<span class="nav-left">{org_svg}Organizations</span></div>'
         )
     return (
         DASHBOARD_HTML

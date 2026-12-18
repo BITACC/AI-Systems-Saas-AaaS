@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, Form, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from .config import BusinessConfig, list_businesses, load_business, assert_guardrails
+from .config import BusinessConfig, create_business, list_businesses, load_business, assert_guardrails
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 from .db import build_live_agent_context, get_analytics, get_conn, get_summary, init_db, now_iso
@@ -120,6 +120,19 @@ class ProposalApprove(BaseModel):
 
 class ProposalReject(BaseModel):
     reason: str = ""
+
+
+class NewOrganization(BaseModel):
+    slug: str
+    name: str
+    business_model: str = "deeptech_consultancy_software"
+    website: str = ""
+    email: str = ""
+    location: str = ""
+    tone_of_voice: str = "Executive, concise, evidence-led"
+    forbidden_public_terms: list[str] = []
+    excluded_countries: list[str] = []
+    initial_account_password: str = ""
 
 
 def _session_signing_key() -> bytes:
@@ -521,6 +534,58 @@ def _sanitize_env_value(val: str) -> str:
     if "\n" in val or "\r" in val or "\x00" in val:
         raise HTTPException(status_code=400, detail="Environment values cannot contain newlines or null bytes")
     return val.strip()
+
+
+@app.post("/api/admin/organizations")
+def api_create_organization(
+    body: NewOrganization,
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    role, scope = resolve_auth(x_growth_token, growth_session)
+    if role != "admin" or scope != "*":
+        raise HTTPException(status_code=403, detail="Global Admin only")
+    try:
+        cfg = create_business(
+            slug=body.slug,
+            name=body.name,
+            business_model=body.business_model,
+            website=body.website,
+            email=body.email,
+            location=body.location,
+            tone_of_voice=body.tone_of_voice,
+            forbidden_public_terms=body.forbidden_public_terms,
+            excluded_countries=body.excluded_countries,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    init_db(cfg)
+
+    account_created = False
+    if body.initial_account_password.strip():
+        pwd = _sanitize_env_value(body.initial_account_password)
+        if ":" in pwd or "," in pwd:
+            raise HTTPException(status_code=400, detail="Account password cannot contain ':' or ','")
+        entry = f"{pwd}:{cfg.slug}"
+        existing = _read_env_file()
+        cur_items = [x.strip() for x in existing.get("GROWTH_COLLABORATOR_TOKEN", "").split(",") if x.strip()]
+        if entry not in cur_items:
+            cur_items.append(entry)
+        merged = ",".join(cur_items)
+        existing["GROWTH_COLLABORATOR_TOKEN"] = merged
+        os.environ["GROWTH_COLLABORATOR_TOKEN"] = merged
+        _write_env_file(existing)
+        account_created = True
+
+    return {
+        "status": "created",
+        "slug": cfg.slug,
+        "name": cfg.name,
+        "business_model": cfg.business_model,
+        "account_created": account_created,
+    }
 
 
 @app.get("/api/admin/connectors")

@@ -115,9 +115,11 @@ class GrowthUIPlaywrightTests(unittest.TestCase):
             page.click('.nav-item[data-tab="prospects"]')
             page.wait_for_timeout(300)
 
-            # 6. Channels & Keys
+            # 6. Channels & Keys + Organizations Admin Tab
             page.click('.nav-item[data-tab="connect"]')
             page.wait_for_selector("text=Connection Status", timeout=5000)
+            page.click('.nav-item[data-tab="orgs"]')
+            page.wait_for_selector("text=Create New Organization", timeout=5000)
 
             # 7. Open AI Growth Agent Drawer
             page.click("button:has-text('AI Growth Agent')")
