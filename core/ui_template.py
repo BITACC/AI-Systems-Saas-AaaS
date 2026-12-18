@@ -373,11 +373,21 @@ tbody tr:hover{background:var(--card-hover)}
 .modal-bg.open{display:flex}
 .modal-box{
   background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:14px;width:100%;
-  max-width:640px;max-height:82vh;overflow-y:auto;padding:22px;box-shadow:0 24px 64px rgba(0,0,0,.55);
+  max-width:780px;max-height:85vh;overflow-y:auto;padding:24px 26px;box-shadow:0 24px 64px rgba(0,0,0,.55);
 }
 .kv-row{display:grid;grid-template-columns:150px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px}
+.kv-row.kv-block{display:block;padding:14px 0}
+.kv-row.kv-block .kv-k{margin-bottom:8px}
 .kv-k{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.05em}
 .kv-v{word-break:break-word;white-space:pre-wrap;color:var(--text)}
+.md-doc{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:16px 18px;line-height:1.65;font-size:13.5px;color:var(--text-2);white-space:normal}
+.md-doc h1{font-size:17px;font-weight:700;color:var(--text);margin:0 0 10px;letter-spacing:-.01em}
+.md-doc h2{font-size:14.5px;font-weight:600;color:var(--text);margin:16px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--border)}
+.md-doc h3{font-size:13.5px;font-weight:600;color:var(--text);margin:12px 0 6px}
+.md-doc p{margin:0 0 8px}
+.md-doc ul,.md-doc ol{margin:4px 0 10px;padding-left:20px}
+.md-doc li{margin-bottom:5px}
+.md-doc strong{color:var(--text);font-weight:600}
 
 /* Guide Grid */
 .guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:16px 0 20px}
@@ -713,13 +723,56 @@ async function updateStatus(table, id, status){
   refreshCounts();
 }
 
+function renderMarkdown(raw){
+  const lines = escapeHtml(raw ?? '').split(/\r?\n/);
+  let out = [], inUl = false, inOl = false;
+  const closeLists = ()=>{
+    if(inUl){ out.push('</ul>'); inUl = false; }
+    if(inOl){ out.push('</ol>'); inOl = false; }
+  };
+  const inlineFmt = (s)=> s
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+  for(const line of lines){
+    const t = line.trim();
+    if(!t){ closeLists(); continue; }
+    if(t.startsWith('### ')){ closeLists(); out.push(`<h3>${inlineFmt(t.slice(4))}</h3>`); continue; }
+    if(t.startsWith('## ')){ closeLists(); out.push(`<h2>${inlineFmt(t.slice(3))}</h2>`); continue; }
+    if(t.startsWith('# ')){ closeLists(); out.push(`<h1>${inlineFmt(t.slice(2))}</h1>`); continue; }
+    if(/^[-*]\s+/.test(t)){
+      if(inOl){ out.push('</ol>'); inOl = false; }
+      if(!inUl){ out.push('<ul>'); inUl = true; }
+      out.push(`<li>${inlineFmt(t.replace(/^[-*]\s+/,''))}</li>`);
+      continue;
+    }
+    if(/^\d+\.\s+/.test(t)){
+      if(inUl){ out.push('</ul>'); inUl = false; }
+      if(!inOl){ out.push('<ol>'); inOl = true; }
+      out.push(`<li>${inlineFmt(t.replace(/^\d+\.\s+/,''))}</li>`);
+      continue;
+    }
+    closeLists();
+    out.push(`<p>${inlineFmt(t)}</p>`);
+  }
+  closeLists();
+  return `<div class="md-doc">${out.join('')}</div>`;
+}
+
 function openRowModal(idx){
   const row = window._LAST_FILTERED[idx];
   if(!row) return;
   document.getElementById('modalTitle').innerText = `${CURRENT_TAB.replace(/_/g,' ').toUpperCase()} #${row.id ?? idx+1}`;
-  document.getElementById('modalBody').innerHTML = Object.entries(row).map(([k,v])=>
-    `<div class="kv-row"><div class="kv-k">${escapeHtml(k.replace(/_/g,' '))}</div><div class="kv-v">${escapeHtml(v ?? '')}</div></div>`
-  ).join('');
+  const richKeys = new Set(['summary','body','notes','copy','recommendation','hypothesis','change_summary']);
+  document.getElementById('modalBody').innerHTML = Object.entries(row).map(([k,v])=>{
+    const str = String(v ?? '');
+    const isRich = richKeys.has(k) || str.includes('\n') || str.length > 140;
+    if(isRich && str.trim()){
+      return `<div class="kv-row kv-block"><div class="kv-k">${escapeHtml(k.replace(/_/g,' '))}</div>${renderMarkdown(str)}</div>`;
+    }
+    return `<div class="kv-row"><div class="kv-k">${escapeHtml(k.replace(/_/g,' '))}</div><div class="kv-v">${escapeHtml(str)}</div></div>`;
+  }).join('');
   document.getElementById('rowModal').classList.add('open');
 }
 
