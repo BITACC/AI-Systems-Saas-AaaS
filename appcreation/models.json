@@ -1,0 +1,47 @@
+{
+  "analyst": {
+    "claude": "sonnet",
+    "codex": "gpt-6.2-sol",
+    "effort": "medium"
+  },
+  "architect": {
+    "claude": "opus",
+    "codex": "gpt-6.2-astra",
+    "effort": "high"
+  },
+  "designer": {
+    "claude": "sonnet",
+    "codex": "gpt-6.2-sol",
+    "effort": "medium"
+  },
+  "engineer": {
+    "claude": "sonnet",
+    "codex": "gpt-6.2-sol",
+    "effort": "high"
+  },
+  "reviewer": {
+    "claude": "opus",
+    "codex": "gpt-6.2-astra",
+    "effort": "high"
+  },
+  "fixer": {
+    "claude": "haiku",
+    "codex": "gpt-6.2-sol",
+    "effort": "low"
+  },
+  "checker": {
+    "claude": "haiku",
+    "codex": "gpt-6.2-sol",
+    "effort": "low"
+  },
+  "gate": {
+    "claude": "opus",
+    "codex": "gpt-6.2-astra",
+    "effort": "high"
+  },
+  "operator": {
+    "claude": "sonnet",
+    "codex": "gpt-6.2-sol",
+    "effort": "medium"
+  }
+}

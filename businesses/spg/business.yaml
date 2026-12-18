@@ -1,0 +1,66 @@
+name: "SPG / Predictim Globe"
+legal_name: "SolutionSPG / Predictim Globe"
+business_model: "deeptech_consultancy_software"
+website: "https://www.predictim-globe.com"
+website_repo: "D:\\SPG\\Website\\Agentic-SPG\\www\\site"
+email: "contact@predictim-globe.com"
+location: "Lille Metropolitan Area, France"
+
+positioning: >-
+  DeepTech consultancy & autonomous decision intelligence software engineering:
+  combining agentic AI, mathematical optimization, predictive analytics, and
+  independently verified decision constraints for industrial operations,
+  maritime logistics, supply chain, infrastructure, and cyber readiness.
+
+target_audience:
+  - "CTOs, Chief AI Officers & VPs of Engineering"
+  - "VPs of Supply Chain, Logistics & Fleet Operations"
+  - "Port, Maritime & Terminal Operations Directors"
+  - "Industrial Infrastructure & Asset Risk Directors"
+  - "Enterprise Cybersecurity & Critical Infrastructure Leaders"
+
+tone_of_voice: >-
+  Authoritative, scientific, evidence-led, executive-grade, and restrained.
+  Zero hype, zero chatbot buzzwords, zero mass-blast sales language.
+  Always emphasize verifiable mathematical constraints and human-in-the-loop approval.
+
+conversion_model: >-
+  Evidence-Led Conversion:
+  1. Attract high-intent technical & executive searchers via SEO/GEO & LinkedIn thought leadership.
+  2. Demonstrate real decision intelligence in the interactive Agent Demo (/demo?type=agent).
+  3. Qualify the operational problem (constraints, latency, data sovereignty).
+  4. Convert into an engineering discovery call or scoped pilot proposal.
+
+active_modules:
+  - seo_geo
+  - search_console_ga4
+  - cro_experiments
+  - editorial_thought_leadership
+  - linkedin_executive_social
+  - account_based_crm
+
+social_channels:
+  linkedin: "https://www.linkedin.com/company/predictim-globe/"
+  youtube: ""
+
+audit_paths:
+  - "/"
+  - "/railway-predictive-maintenance/"
+  - "/project/spg-maritime-cyber-range/"
+  - "/about-us/"
+  - "/contact/"
+
+guardrails:
+  forbidden_public_terms:
+    - "marketplace"
+    - "autonomous execution without human approval"
+    - "or-tools"
+    - "gurobi"
+    - "cplex"
+  excluded_countries:
+    - "Israel"
+  editorial_rules:
+    - "Agents propose, people approve — never imply unsupervised execution."
+    - "Never name internal optimization libraries publicly (use 'Predictim routing engine, heuristic')."
+    - "Never present research projects (SeaChem, SOCORRO, Corrosion) or proposed roadmap items as verified commercial production deployments."
+    - "Every SEO/CRO recommendation must include a falsifiable verification check."

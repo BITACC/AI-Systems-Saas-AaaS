@@ -1,0 +1,57 @@
+name: "Golden Leopard"
+legal_name: "Golden Leopard France"
+business_model: "b2b_physical_export"
+website: "https://www.goldenleopard.fr"
+website_repo: "D:\\SPG\\Website\\GoldenLeopard"
+email: "contact@goldenleopard.fr"
+location: "Lille Metropolitan Area, France"
+
+# Uses local staged copy inside Business Growth (synced from GoldenLeopard/ai-growth-system/data/)
+db_path: ""
+handoff_path: ""
+
+positioning: >-
+  French specialty fertilizer, chelated micronutrient (EDDHA-Fe 6%, EDTA),
+  water-soluble NPK, and biostimulant export brand serving agricultural
+  importers and distributors across MENA, Africa, Asia, and Central Asia.
+
+target_audience:
+  - "Agricultural fertilizer importers & distributors"
+  - "Agro-trading general managers & procurement heads"
+  - "Greenhouse & orchard input suppliers (MENA, Africa, Asia, Central Asia)"
+
+tone_of_voice: "Direct, commercial, practical, plain-text human export desk (zero AI bolding, zero fluff)."
+conversion_model: "Qualify-First -> PDF Product Catalogue -> Target Product/MT/Port -> FOB/CIF Container Quotation."
+
+active_modules:
+  - crm_outreach
+  - smtp_batch_outreach
+  - quotes_fob_cif
+  - freight_rates
+  - internal_suppliers_oem
+  - social_reels_multilingual
+  - seo_geo
+
+social_channels:
+  youtube: "https://www.youtube.com/@goldenleopard"
+  instagram: "https://www.instagram.com/goldenleopard.fr/"
+  tiktok: "https://www.tiktok.com/@goldenleopard.fr"
+  linkedin: "https://www.linkedin.com/company/golden-leopard-fertilizers/"
+
+audit_paths:
+  - "/"
+  - "/products"
+  - "/contact"
+  - "/about"
+  - "/products/fluvic-acid"
+  - "/products/14-11-204cao2s5-organic-matt"
+
+guardrails:
+  forbidden_public_terms:
+    - "shandong"
+    - "nongfenxiang"
+    - "knowing"
+    - "lina"
+    - "qingdao factory"
+  excluded_countries:
+    - "Israel"

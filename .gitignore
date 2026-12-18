@@ -1,0 +1,9 @@
+.env
+secrets/
+__pycache__/
+*.pyc
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.tmp

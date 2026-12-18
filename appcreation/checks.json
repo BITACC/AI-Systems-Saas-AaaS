@@ -1,0 +1,6 @@
+[
+  {
+    "name": "Growth AaaS security, API, approval queue, spend cap and SQLite WAL tests",
+    "argv": ["{python}", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]
+  }
+]

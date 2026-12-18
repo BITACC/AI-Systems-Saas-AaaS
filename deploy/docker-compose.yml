@@ -1,0 +1,75 @@
+services:
+  growth-postgres:
+    image: postgres:16-alpine
+    container_name: spg-growth-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-growth_aaas}
+      POSTGRES_USER: ${POSTGRES_USER:-growth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+    volumes:
+      - growth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-growth} -d ${POSTGRES_DB:-growth_aaas}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hostinger_default
+
+  growth-web:
+    build: ..
+    container_name: spg-growth-web
+    restart: unless-stopped
+    depends_on:
+      growth-postgres:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    volumes:
+      - ../.env:/app/.env
+      - ../businesses:/app/businesses
+      - ../secrets:/app/secrets:ro
+    networks:
+      - hostinger_default
+
+  growth-scheduler:
+    build: ..
+    container_name: spg-growth-scheduler
+    restart: unless-stopped
+    depends_on:
+      growth-postgres:
+        condition: service_healthy
+    command: ["python", "-m", "core.scheduler"]
+    env_file:
+      - ../.env
+    volumes:
+      - ../.env:/app/.env
+      - ../businesses:/app/businesses
+      - ../secrets:/app/secrets:ro
+    networks:
+      - hostinger_default
+
+  growth-telegram:
+    build: ..
+    container_name: spg-growth-telegram
+    restart: unless-stopped
+    depends_on:
+      growth-postgres:
+        condition: service_healthy
+    command: ["python", "-m", "core.telegram_bot"]
+    env_file:
+      - ../.env
+    volumes:
+      - ../.env:/app/.env
+      - ../businesses:/app/businesses
+      - ../secrets:/app/secrets:ro
+    networks:
+      - hostinger_default
+
+volumes:
+  growth_pgdata:
+
+networks:
+  hostinger_default:
+    external: true

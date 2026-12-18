@@ -1,0 +1,3 @@
+growth.predictim-globe.com {
+    reverse_proxy growth-web:8790
+}

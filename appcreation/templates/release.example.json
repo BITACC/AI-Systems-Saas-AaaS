@@ -1,0 +1,18 @@
+{
+  "mode": "protected",
+  "hook_inputs": [],
+  "hook_timeout_seconds": 300,
+  "capability": "",
+  "owner": "",
+  "revision": "",
+  "artifact": "",
+  "environment": "",
+  "hypothesis": "",
+  "decision_ref": "",
+  "metric": {"name": "", "baseline": null, "target": null, "direction": "at-least"},
+  "criteria": [{"id": "", "promise": "", "check": []}],
+  "deploy": [],
+  "smoke": [],
+  "recover": [],
+  "verify_recovery": []
+}

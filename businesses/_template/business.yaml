@@ -1,0 +1,34 @@
+name: "Your Business Name"
+legal_name: "Your Legal Entity"
+business_model: "b2b_saas_or_consultancy_or_product"
+website: "https://example.com"
+website_repo: "D:\\SPG\\Website\\YourRepo"
+email: "contact@example.com"
+location: "Lille Metropolitan Area, France"
+
+positioning: "One-sentence category positioning and core differentiation."
+
+target_audience:
+  - "Decision-maker role 1"
+  - "Decision-maker role 2"
+
+tone_of_voice: "Clear, authoritative, human, non-promotional."
+conversion_model: "Describe primary conversion path (e.g. Demo -> Discovery Call -> Proposal)."
+
+active_modules:
+  - seo_geo
+  - search_console_ga4
+  - cro_experiments
+  - content_pipeline
+  - social_media
+  - crm_outreach
+
+social_channels:
+  linkedin: ""
+  youtube: ""
+
+guardrails:
+  forbidden_public_terms:
+    - "internal-secret-name"
+  excluded_countries:
+    - "Israel"
