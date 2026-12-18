@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from .config import BusinessConfig, list_businesses, load_business, assert_guardrails
 
-load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 from .db import build_live_agent_context, get_analytics, get_conn, get_summary, init_db, now_iso
 from .aaas_runtime import (
     ActorContext,
