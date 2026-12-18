@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 from core.config import list_businesses, load_business
 from core.db import get_conn, get_summary, init_db
 from core.seo_engine import find_gsc_quick_wins, import_gsc_csv

@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from .config import BusinessConfig, create_business, list_businesses, load_business, assert_guardrails
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
-from .db import build_live_agent_context, get_analytics, get_conn, get_summary, init_db, now_iso
+from .db import build_live_agent_context, get_analytics, get_conn, get_summary, init_db, is_postgres_enabled, now_iso
 from .aaas_runtime import (
     ActorContext,
     BudgetExceeded,
@@ -260,8 +260,8 @@ def health():
             init_db(cfg)
             with get_conn(cfg) as con:
                 ok = con.execute("SELECT 1").fetchone()[0] == 1
-                mode = con.execute("PRAGMA journal_mode;").fetchone()[0]
-            db_checks[s] = {"ok": ok, "journal_mode": mode}
+                mode = "postgresql" if is_postgres_enabled() else con.execute("PRAGMA journal_mode;").fetchone()[0]
+            db_checks[s] = {"ok": ok, "backend": "postgresql" if is_postgres_enabled() else "sqlite", "journal_mode": mode}
         except Exception as exc:
             db_checks[s] = {"ok": False, "error": str(exc)}
     healthy = all(v.get("ok") for v in db_checks.values())

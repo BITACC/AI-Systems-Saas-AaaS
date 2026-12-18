@@ -7,6 +7,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-growth_aaas}
       POSTGRES_USER: ${POSTGRES_USER:-growth}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    ports:
+      - "5432:5432"
     volumes:
       - growth_pgdata:/var/lib/postgresql/data
     healthcheck:

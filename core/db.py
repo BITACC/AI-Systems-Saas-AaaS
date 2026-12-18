@@ -235,8 +235,11 @@ def pg_schema_name(slug: str) -> str:
 
 
 def sqlite_to_pg_sql(sql: str) -> str:
-    """Translates SQLite-style DDL/DML (? placeholders, AUTOINCREMENT) to PostgreSQL syntax."""
+    """Translates SQLite-style DDL/DML (? placeholders, AUTOINCREMENT, types) to PostgreSQL syntax."""
     out = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    out = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\b", "SERIAL PRIMARY KEY", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bDATETIME\b", "TEXT", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bBLOB\b", "BYTEA", out, flags=re.IGNORECASE)
     out = out.replace("PRAGMA ", "-- PRAGMA ")
     # Replace bare ? placeholders outside single-quoted literals with %s
     result = []
@@ -283,19 +286,31 @@ class _PgConnProxy:
         is_insert = q.upper().startswith("INSERT INTO ") and "RETURNING " not in q.upper()
         cur = self._con.cursor()
         if is_insert:
+            self._con.execute("SAVEPOINT _pg_proxy_ins")
             try:
                 cur.execute(q + " RETURNING id", params)
                 row = cur.fetchone()
+                self._con.execute("RELEASE SAVEPOINT _pg_proxy_ins")
                 proxy = _PgCursorProxy(cur)
                 proxy.lastrowid = row["id"] if row and "id" in row else None
                 return proxy
             except Exception:
-                self._con.rollback()
+                self._con.execute("ROLLBACK TO SAVEPOINT _pg_proxy_ins")
+                self._con.execute("RELEASE SAVEPOINT _pg_proxy_ins")
                 cur = self._con.cursor()
                 cur.execute(q, params)
                 return _PgCursorProxy(cur)
-        cur.execute(q, params)
-        return _PgCursorProxy(cur)
+        self._con.execute("SAVEPOINT _pg_proxy_q")
+        try:
+            cur.execute(q, params)
+            self._con.execute("RELEASE SAVEPOINT _pg_proxy_q")
+            return _PgCursorProxy(cur)
+        except Exception as exc:
+            self._con.execute("ROLLBACK TO SAVEPOINT _pg_proxy_q")
+            self._con.execute("RELEASE SAVEPOINT _pg_proxy_q")
+            if exc.__class__.__name__ in ("UndefinedTable", "UndefinedColumn"):
+                raise sqlite3.OperationalError(str(exc)) from exc
+            raise
 
     def executescript(self, script: str) -> None:
         pg_script = sqlite_to_pg_sql(script)
@@ -311,14 +326,32 @@ class _PgConnProxy:
         self._con.rollback()
 
 
+class _HybridRow(dict):
+    """Dict-like row that also supports integer indexing (row[0]) just like sqlite3.Row."""
+    def __init__(self, columns: list[str], values: tuple) -> None:
+        super().__init__(zip(columns, values))
+        self._values = values
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+def _hybrid_row_factory(cursor):
+    cols = [d.name for d in cursor.description] if cursor.description else []
+    def make_row(values):
+        return _HybridRow(cols, values)
+    return make_row
+
+
 @contextmanager
 def get_conn(cfg: BusinessConfig, immediate: bool = False):
     if is_postgres_enabled():
         import psycopg
-        from psycopg.rows import dict_row
 
         schema = pg_schema_name(cfg.slug)
-        raw = psycopg.connect(database_url(), row_factory=dict_row, autocommit=False)
+        raw = psycopg.connect(database_url(), row_factory=_hybrid_row_factory, autocommit=False)
         try:
             with raw.cursor() as c:
                 c.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
