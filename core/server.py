@@ -133,6 +133,7 @@ class NewOrganization(BaseModel):
     forbidden_public_terms: list[str] = []
     excluded_countries: list[str] = []
     initial_account_password: str = ""
+    initial_account_role: str = "admin"  # "admin" (Org Admin) or "collaborator"
 
 
 def _session_signing_key() -> bytes:
@@ -564,11 +565,12 @@ def api_create_organization(
     init_db(cfg)
 
     account_created = False
+    account_role = body.initial_account_role if body.initial_account_role in ("admin", "collaborator") else "collaborator"
     if body.initial_account_password.strip():
         pwd = _sanitize_env_value(body.initial_account_password)
         if ":" in pwd or "," in pwd:
             raise HTTPException(status_code=400, detail="Account password cannot contain ':' or ','")
-        entry = f"{pwd}:{cfg.slug}"
+        entry = f"{pwd}:{cfg.slug}:{account_role}"
         existing = _read_env_file()
         cur_items = [x.strip() for x in existing.get("GROWTH_COLLABORATOR_TOKEN", "").split(",") if x.strip()]
         if entry not in cur_items:
@@ -585,23 +587,27 @@ def api_create_organization(
         "name": cfg.name,
         "business_model": cfg.business_model,
         "account_created": account_created,
+        "account_role": account_role if account_created else None,
     }
 
 
 @app.get("/api/admin/connectors")
 def api_connectors(x_growth_token: str | None = Header(default=None), growth_session: str | None = Cookie(default=None)):
-    role = resolve_role(x_growth_token, growth_session)
+    role, scope = resolve_auth(x_growth_token, growth_session)
+    is_super_admin = role == "admin" and scope == "*"
     status = {
         k: bool(os.getenv(k, "").strip())
         for k in ["OPENAI_API_KEY", "HIGGSFIELD_KEY_ID", *sorted(ALLOWED_ENV_KEYS)]
     }
     res = {
         "role": role,
+        "scope": scope,
+        "is_super_admin": is_super_admin,
         "status": status,
         "api_endpoint": "https://growth.predictim-globe.com",
         "auth_header": "X-Growth-Token",
     }
-    if role == "admin":
+    if is_super_admin:
         web_list = [t.strip() for t in os.getenv("GROWTH_COLLABORATOR_TOKEN", "").split(",") if t.strip()]
         tg_list = [t.strip() for t in os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "").split(",") if t.strip()]
         res["web_collaborators"] = [f"{'*' * max(3, len(t) - 2)}{t[-2:]}" if len(t) > 2 else "***" for t in web_list]
@@ -611,9 +617,9 @@ def api_connectors(x_growth_token: str | None = Header(default=None), growth_ses
 
 @app.post("/api/admin/keys")
 def api_save_keys(body: ApiKeysUpdate, x_growth_token: str | None = Header(default=None), growth_session: str | None = Cookie(default=None)):
-    role = resolve_role(x_growth_token, growth_session)
-    if role != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    role, scope = resolve_auth(x_growth_token, growth_session)
+    if role != "admin" or scope != "*":
+        raise HTTPException(status_code=403, detail="Global Super-Admin only")
     existing = _read_env_file()
     updated = []
     append_keys = {"GROWTH_COLLABORATOR_TOKEN", "TELEGRAM_ALLOWED_CHAT_IDS"}
@@ -639,9 +645,9 @@ def api_save_keys(body: ApiKeysUpdate, x_growth_token: str | None = Header(defau
 
 @app.post("/api/admin/collaborators/remove")
 def api_remove_collaborator(body: CollaboratorRemove, x_growth_token: str | None = Header(default=None), growth_session: str | None = Cookie(default=None)):
-    role = resolve_role(x_growth_token, growth_session)
-    if role != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    role, scope = resolve_auth(x_growth_token, growth_session)
+    if role != "admin" or scope != "*":
+        raise HTTPException(status_code=403, detail="Global Super-Admin only")
     env_key = "GROWTH_COLLABORATOR_TOKEN" if body.kind == "web" else "TELEGRAM_ALLOWED_CHAT_IDS"
     existing = _read_env_file()
     items = [x.strip() for x in existing.get(env_key, "").split(",") if x.strip()]
@@ -810,4 +816,4 @@ def dashboard(business: str = Query(default="spg"), growth_session: str | None =
         business = slugs[0]
     cfg = _load_business_or_http(business)
     init_db(cfg)
-    return HTMLResponse(render_dashboard_html(cfg, slugs, role), status_code=200)
+    return HTMLResponse(render_dashboard_html(cfg, slugs, role, is_super_admin=(role == "admin" and scope == "*")), status_code=200)

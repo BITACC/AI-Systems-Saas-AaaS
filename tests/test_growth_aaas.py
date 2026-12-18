@@ -270,6 +270,7 @@ class GrowthAaaSTests(unittest.TestCase):
                     "business_model": "saas_product",
                     "website": "https://acme.example.com",
                     "initial_account_password": "acme-pass-777",
+                    "initial_account_role": "admin",
                 },
                 headers=h_admin,
             )
@@ -277,6 +278,7 @@ class GrowthAaaSTests(unittest.TestCase):
             body = res.json()
             self.assertEqual(body["slug"], "acme_demo")
             self.assertTrue(body["account_created"])
+            self.assertEqual(body["account_role"], "admin")
             self.assertTrue((temp_biz_dir / "acme_demo" / "business.yaml").exists())
             self.assertTrue((temp_biz_dir / "acme_demo" / "data" / "growth.db").exists())
 
@@ -284,8 +286,11 @@ class GrowthAaaSTests(unittest.TestCase):
             dup = self.client.post("/api/admin/organizations", json={"slug": "acme_demo", "name": "Dup"}, headers=h_admin)
             self.assertEqual(dup.status_code, 409)
 
-            # New tenant-locked password is blocked from spg (403)
-            self.assertEqual(self.client.get("/api/spg/summary", headers={"X-Growth-Token": "acme-pass-777"}).status_code, 403)
+            # New Org Admin is blocked from spg, global keys, and creating new orgs (403)
+            h_org_admin = {"X-Growth-Token": "acme-pass-777"}
+            self.assertEqual(self.client.get("/api/spg/summary", headers=h_org_admin).status_code, 403)
+            self.assertEqual(self.client.post("/api/admin/keys", json={"keys": {"SMTP_PASS": "x"}}, headers=h_org_admin).status_code, 403)
+            self.assertEqual(self.client.post("/api/admin/organizations", json={"slug": "other", "name": "Other"}, headers=h_org_admin).status_code, 403)
 
 
 if __name__ == "__main__":

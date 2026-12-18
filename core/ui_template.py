@@ -568,6 +568,7 @@ code{font-family:var(--mono);background:var(--accent-soft);color:var(--accent);p
 const SLUG = "__BIZ_SLUG__";
 const BIZ_NAME = "__BIZ_NAME__";
 const IS_ADMIN = __IS_ADMIN__;
+const IS_SUPER_ADMIN = __IS_SUPER_ADMIN__;
 let SUMMARY_CACHE = null;
 let ANALYTICS_CACHE = null;
 let TABLE_ROWS = [];
@@ -806,6 +807,7 @@ async function createOrg(){
     forbidden_public_terms: (document.getElementById('org_forbidden')?.value || '').split(',').map(s=>s.trim()).filter(Boolean),
     excluded_countries: (document.getElementById('org_excluded')?.value || '').split(',').map(s=>s.trim()).filter(Boolean),
     initial_account_password: (document.getElementById('org_pwd')?.value || '').trim(),
+    initial_account_role: document.getElementById('org_role')?.value || 'admin',
   };
   const r = await fetch('/api/admin/organizations', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
@@ -893,7 +895,11 @@ async function openSection(tab, navEl){
           <input class="fld" id="org_email" placeholder="Contact Email">
           <input class="fld" id="org_forbidden" placeholder="Forbidden terms (comma-separated)">
           <input class="fld" id="org_excluded" placeholder="Excluded countries (comma-separated)">
-          <input class="fld" id="org_pwd" type="password" placeholder="Optional initial client password">
+          <input class="fld" id="org_pwd" type="password" placeholder="Optional initial account password">
+          <select class="flt" id="org_role">
+            <option value="admin">Org Admin (can approve actions)</option>
+            <option value="collaborator">Collaborator (read &amp; propose)</option>
+          </select>
         </div>
         <button class="btn" type="button" style="margin-top:14px" onclick="createOrg()">Create Organization</button>
       </div>
@@ -996,8 +1002,8 @@ async function openSection(tab, navEl){
     const st = await fetch('/api/admin/connectors').then(x=>x.json());
     if(st.detail){ view.innerHTML = `<div class="panel-card"><b>Access Restricted:</b> ${escapeHtml(st.detail)}</div>`; return; }
     const pills = Object.entries(st.status).map(([k,ok])=>`<span class="pill ${ok?'ok':'err'}" style="margin:3px">${escapeHtml(k)}: ${ok?'Connected':'Not set'}</span>`).join('');
-    let adminSection = `<div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--muted);font-size:12.5px"><b>Read-Only View (Collaborator):</b> Only Admins can add or modify API keys and team access.</div>`;
-    if(IS_ADMIN){
+    let adminSection = `<div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--muted);font-size:12.5px"><b>Read-Only View:</b> Only the Global Super-Admin can modify global API keys and cross-org accounts.</div>`;
+    if(IS_SUPER_ADMIN){
       const webCollabHtml = (st.web_collaborators || []).length
         ? st.web_collaborators.map((m,i)=>`<span class="pill" style="margin:3px">Web #${i+1} (${escapeHtml(m)}) <a href="#" style="color:var(--err-fg);margin-left:6px" onclick="removeCollab('web',${i});return false">&times;</a></span>`).join('')
         : '<span style="color:var(--muted)">None yet</span>';
@@ -1090,7 +1096,7 @@ def render_login_html(next_url: str) -> str:
     return LOGIN_HTML.replace("__NEXT_URL__", html.escape(next_url, quote=True))
 
 
-def render_dashboard_html(cfg, slugs: list[str], role: str) -> str:
+def render_dashboard_html(cfg, slugs: list[str], role: str, is_super_admin: bool = False) -> str:
     options = "".join(
         f'<option value="{html.escape(s, quote=True)}" {"selected" if s == cfg.slug else ""}>{html.escape(s)}</option>'
         for s in slugs
@@ -1107,6 +1113,7 @@ def render_dashboard_html(cfg, slugs: list[str], role: str) -> str:
             f'<div class="nav-item" data-tab="freight_rates" onclick="openSection(\'freight_rates\',this)">'
             f'<span class="nav-left">{lock_svg}Freight Rates</span><span class="nav-cnt" id="cnt_freight_rates">-</span></div>'
         )
+    if is_super_admin:
         org_svg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9h.01"/><path d="M9 13h.01"/><path d="M9 17h.01"/></svg>'
         admin_system_nav = (
             f'<div class="nav-item" data-tab="orgs" onclick="openSection(\'orgs\',this)">'
@@ -1119,9 +1126,10 @@ def render_dashboard_html(cfg, slugs: list[str], role: str) -> str:
         .replace("__BIZ_MODEL__", html.escape(cfg.business_model))
         .replace("__BIZ_WEBSITE__", html.escape(cfg.website))
         .replace("__BIZ_OPTIONS__", options)
-        .replace("__ROLE_UPPER__", role.upper())
+        .replace("__ROLE_UPPER__", "SUPER-ADMIN" if is_super_admin else ("ORG ADMIN" if role == "admin" else "COLLABORATOR"))
         .replace("__ROLE_CLASS__", "" if role == "admin" else "collab")
         .replace("__IS_ADMIN__", "true" if role == "admin" else "false")
+        .replace("__IS_SUPER_ADMIN__", "true" if is_super_admin else "false")
         .replace("__ADMIN_PIPELINE_NAV__", admin_pipeline_nav)
         .replace("__ADMIN_SYSTEM_NAV__", admin_system_nav)
     )
