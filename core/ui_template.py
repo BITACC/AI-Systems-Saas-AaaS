@@ -1087,6 +1087,23 @@ async function openSection(tab, navEl){
     view.innerHTML = `<div class="panel-card">
       <h3>Connection Status &amp; Integrations</h3>
       <div style="margin-bottom:16px">${pills}</div>
+      <div class="prop-card" style="margin-bottom:16px">
+        <div style="flex:1;min-width:260px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="pill ok">LIVE</span>
+            <b>MCP Server (Model Context Protocol — Streamable HTTP)</b>
+          </div>
+          <div class="prop-meta">Endpoint: https://growth.predictim-globe.com/mcp &middot; Auth: Authorization: Bearer &lt;token&gt; or X-Growth-Token</div>
+          <pre class="prop-pre">{
+  "mcpServers": {
+    "spg-growth-aaas": {
+      "url": "https://growth.predictim-globe.com/mcp",
+      "headers": { "Authorization": "Bearer &lt;your-admin-or-org-token&gt;" }
+    }
+  }
+}</pre>
+        </div>
+      </div>
       ${adminSection}
     </div>`;
     return;

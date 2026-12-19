@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fastapi.testclient import TestClient
-from core import config, server
+from core import config, mcp_server, server
 from core.db import backup_sqlite_db, get_conn, init_db, sqlite_to_pg_sql
 
 
@@ -45,6 +45,7 @@ class GrowthAaaSTests(unittest.TestCase):
         self.env_patch = patch.dict(
             os.environ,
             {
+                "DATABASE_URL": "",
                 "GROWTH_ADMIN_TOKEN": "admin-secret-123",
                 "GROWTH_COLLABORATOR_TOKEN": "collab-secret-456",
                 "GROWTH_SESSION_SECRET": "signing-secret-789",
@@ -58,11 +59,17 @@ class GrowthAaaSTests(unittest.TestCase):
 
         self.load_patch = patch.object(server, "load_business", side_effect=self._fake_load_business)
         self.list_patch = patch.object(server, "list_businesses", return_value=["spg"])
+        self.mcp_load_patch = patch.object(mcp_server, "load_business", side_effect=self._fake_load_business)
+        self.mcp_list_patch = patch.object(mcp_server, "list_businesses", return_value=["spg"])
         self.load_patch.start()
         self.list_patch.start()
+        self.mcp_load_patch.start()
+        self.mcp_list_patch.start()
         self.client = TestClient(server.app)
 
     def tearDown(self):
+        self.mcp_load_patch.stop()
+        self.mcp_list_patch.stop()
         self.load_patch.stop()
         self.list_patch.stop()
         self.env_patch.stop()
@@ -291,6 +298,84 @@ class GrowthAaaSTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/spg/summary", headers=h_org_admin).status_code, 403)
             self.assertEqual(self.client.post("/api/admin/keys", json={"keys": {"SMTP_PASS": "x"}}, headers=h_org_admin).status_code, 403)
             self.assertEqual(self.client.post("/api/admin/organizations", json={"slug": "other", "name": "Other"}, headers=h_org_admin).status_code, 403)
+
+    def test_mcp_endpoint_auth_tools_and_rbac(self):
+        # Unauthenticated MCP call rejected
+        self.assertEqual(self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}).status_code, 401)
+
+        h_admin = {"Authorization": "Bearer admin-secret-123"}
+        h_collab = {"Authorization": "Bearer collab-secret-456"}
+
+        # initialize + tools/list
+        init_r = self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}, headers=h_admin)
+        self.assertEqual(init_r.status_code, 200)
+        self.assertEqual(init_r.json()["result"]["serverInfo"]["name"], "spg-growth-aaas")
+
+        tools_r = self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=h_admin)
+        self.assertEqual(tools_r.status_code, 200)
+        names = {t["name"] for t in tools_r.json()["result"]["tools"]}
+        self.assertIn("propose_external_action", names)
+        self.assertIn("approve_agent_proposal", names)
+
+        # Collaborator denied Admin-only suppliers_internal table via MCP
+        denied_r = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "query_table", "arguments": {"slug": "spg", "table": "suppliers_internal"}},
+            },
+            headers=h_collab,
+        )
+        self.assertEqual(denied_r.status_code, 200)
+        self.assertTrue(denied_r.json()["result"]["isError"])
+
+        # Collaborator proposes action via MCP -> Admin approves via MCP
+        prop_r = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_external_action",
+                    "arguments": {
+                        "slug": "spg",
+                        "tool_name": "queue_social_post",
+                        "summary": "MCP LinkedIn post",
+                        "idempotency_key": "mcp-prop-1",
+                        "payload": {"platform": "LinkedIn", "title": "MCP Launch", "copy": "Live via MCP"},
+                    },
+                },
+            },
+            headers=h_collab,
+        )
+        self.assertFalse(prop_r.json()["result"]["isError"])
+        import json as _json
+        prop = _json.loads(prop_r.json()["result"]["content"][0]["text"])
+        self.assertEqual(prop["status"], "proposed")
+
+        app_r = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "approve_agent_proposal",
+                    "arguments": {
+                        "slug": "spg",
+                        "proposal_id": prop["id"],
+                        "expected_payload_hash": prop["payload_hash"],
+                    },
+                },
+            },
+            headers=h_admin,
+        )
+        self.assertFalse(app_r.json()["result"]["isError"])
+        done = _json.loads(app_r.json()["result"]["content"][0]["text"])
+        self.assertEqual(done["status"], "executed")
 
 
 if __name__ == "__main__":

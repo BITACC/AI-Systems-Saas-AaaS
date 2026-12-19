@@ -42,6 +42,7 @@ from .seo_engine import find_gsc_quick_wins, add_seo_task
 from .cro_engine import add_experiment
 from .audit_runner import run_live_seo_audit
 from .gsc_ga4_sync import sync_gsc_api, sync_ga4_api
+from .mcp_server import handle_mcp_request
 
 logging.basicConfig(
     level=logging.INFO,
@@ -276,6 +277,37 @@ def health():
         status_code=status_code,
         media_type="application/json",
     )
+
+
+@app.post("/mcp")
+async def mcp_endpoint(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    bearer = None
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+    role, scope = resolve_auth(bearer or x_growth_token, growth_session)
+    try:
+        payload = await request.json()
+    except Exception:
+        return Response(
+            content=requests.compat.json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}),
+            status_code=400,
+            media_type="application/json",
+        )
+    if not isinstance(payload, dict):
+        return Response(
+            content=requests.compat.json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}),
+            status_code=400,
+            media_type="application/json",
+        )
+    result = handle_mcp_request(payload, role=role, scope=scope)
+    if result is None:
+        return Response(status_code=202)
+    return Response(content=requests.compat.json.dumps(result), status_code=200, media_type="application/json")
 
 
 @app.post("/login")

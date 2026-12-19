@@ -36,6 +36,7 @@ class GrowthUIPlaywrightTests(unittest.TestCase):
             cls.shot_dir.mkdir(parents=True, exist_ok=True)
         env = {
             **os.environ,
+            "DATABASE_URL": "",
             "GROWTH_ADMIN_TOKEN": "pw-admin-pass-999",
             "GROWTH_COLLABORATOR_TOKEN": "pw-collab-spg:spg",
             "GROWTH_SESSION_SECRET": "pw-session-secret",
