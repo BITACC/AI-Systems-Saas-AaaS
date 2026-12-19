@@ -8,6 +8,7 @@ Interactive Multi-Business AI Growth AaaS Platform & REST API (FastAPI).
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import logging
@@ -559,8 +560,18 @@ def _write_env_file(existing: dict[str, str]) -> None:
     env_path = _env_path()
     tmp_path = env_path.with_suffix(".env.tmp")
     content = "\n".join(f"{k}={v}" for k, v in existing.items()) + "\n"
-    tmp_path.write_text(content, encoding="utf-8")
-    os.replace(tmp_path, env_path)
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        os.replace(tmp_path, env_path)
+    except OSError as exc:
+        tmp_path.unlink(missing_ok=True)
+        if exc.errno not in (errno.EBUSY, errno.EXDEV, errno.EPERM):
+            raise
+        # Docker single-file bind mounts (../.env:/app/.env) reject rename() with EBUSY; write & fsync in-place
+        with env_path.open("w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
 
 
 def _sanitize_env_value(val: str) -> str:

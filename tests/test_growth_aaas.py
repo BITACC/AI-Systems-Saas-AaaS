@@ -136,6 +136,22 @@ class GrowthAaaSTests(unittest.TestCase):
         inj = self.client.post("/api/admin/keys", json={"keys": {"SMTP_PASS": "abc\nGROWTH_ADMIN_TOKEN=hacked"}}, headers=h_admin)
         self.assertEqual(inj.status_code, 400)
 
+        # Docker single-file bind mount EBUSY fallback saves WhatsApp key cleanly
+        import errno as _errno
+        temp_env = self.tmp_path / "docker.env"
+        temp_env.write_text("GROWTH_ADMIN_TOKEN=admin-secret-123\n", encoding="utf-8")
+        with patch.object(server, "_env_path", return_value=temp_env), patch.object(
+            server.os, "replace", side_effect=OSError(_errno.EBUSY, "Device or resource busy")
+        ):
+            ok_wa = self.client.post(
+                "/api/admin/keys",
+                json={"keys": {"WHATSAPP_PHONE_NUMBER_ID": "1234567890"}},
+                headers=h_admin,
+            )
+            self.assertEqual(ok_wa.status_code, 200)
+            self.assertIn("WHATSAPP_PHONE_NUMBER_ID", ok_wa.json()["saved"])
+            self.assertIn("WHATSAPP_PHONE_NUMBER_ID=1234567890", temp_env.read_text(encoding="utf-8"))
+
     def test_chat_guardrail_block_and_spend_cap(self):
         h_collab = {"X-Growth-Token": "collab-secret-456"}
         fake_resp = MagicMock(status_code=200)
