@@ -56,6 +56,8 @@ Token formats:
 | `POST` | `/api/{slug}/agent/proposals` | Tenant member | Proposes a gated external action (`tool_name`, `summary`, `payload`, `idempotency_key`). Guardrails enforced server-side. |
 | `POST` | `/api/{slug}/agent/proposals/{id}/approve` | Org Admin / Super-Admin | Atomically approves and executes a proposal bound to `{"expected_payload_hash": "<sha256>"}`. |
 | `POST` | `/api/{slug}/agent/proposals/{id}/reject` | Org Admin / Super-Admin | Rejects a pending proposal with `{"reason": "..."}`. |
+| `POST` | `/api/{slug}/events` | Tenant member (`Bearer` or `X-Growth-Token`) | Inbound webhook for external systems (e.g. Muse) to report completed work (`source`, `event_type`, `summary`, `idempotency_key`, optional `title`, `payload`, `auto_route`). Idempotent & guardrail-enforced. |
+| `GET` | `/api/{slug}/events` | Tenant member | Lists reported external events (supports `?source=muse&limit=100`). |
 
 ### AI Chat, TTS & Realtime Voice
 | Method | Path | Auth | Description |
@@ -100,7 +102,7 @@ Add to Antigravity, Claude Desktop, or Cursor MCP configuration:
 ```
 Uses `GROWTH_MCP_TOKEN` (or falls back to `GROWTH_ADMIN_TOKEN`) and `DATABASE_URL` from `.env`.
 
-### Exposed MCP Tools (8)
+### Exposed MCP Tools (10)
 
 | Tool | Required Args | RBAC & Safety Behavior |
 |---|---|---|
@@ -112,6 +114,18 @@ Uses `GROWTH_MCP_TOKEN` (or falls back to `GROWTH_ADMIN_TOKEN`) and `DATABASE_UR
 | `list_agent_proposals` | `slug` *(opt: `limit`)* | Lists Approval Inbox rows for `slug`. |
 | `propose_external_action` | `slug`, `tool_name`, `idempotency_key`, `payload` *(opt: `summary`)* | Enforces guardrails and queues in `proposed` state (never bypasses human approval). |
 | `approve_agent_proposal` | `slug`, `proposal_id`, `expected_payload_hash` | **Admin-only** (`org_admin` for own org or `Super-Admin`); verifies exact `payload_hash` before atomic execution. |
+| `report_external_activity` *(Default for Muse / external agents)* | `slug`, `event_type`, `summary`, `idempotency_key` *(opt: `source="muse"`, `title`, `payload`, `auto_route=true`)* | Idempotently records completed external work into `external_events`, enforces guardrails, and auto-routes known `event_type`s (`social_post_published`, `content_created`, `content_published`, `interaction_logged`, `market_intel`, `seo_audit_logged`, `cro_experiment_logged`) into native Growth tables. |
+| `list_external_events` | `slug` *(opt: `source`, `limit`)* | Lists reported external activities for `slug`. |
+
+### Auto-Routed `event_type` Values (MCP & Webhook)
+When `auto_route: true` (the default), Growth logs the event in `external_events` **and** atomically writes a linked row into the matching native table:
+- `social_post_published` / `social_post_created` -> `social_posts`
+- `content_created` / `content_published` -> `content_pipeline`
+- `interaction_logged` -> `interactions`
+- `market_intel` -> `market_intel`
+- `seo_audit_logged` -> `seo_audits`
+- `cro_experiment_logged` -> `cro_experiments`
+- Any other `event_type` (e.g. `activity`, `campaign_completed`) -> stored in `external_events` only.
 
 ### Quick `curl` Smoke Test
 ```bash

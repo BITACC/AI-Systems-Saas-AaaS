@@ -22,8 +22,10 @@ from .aaas_runtime import (
     ReconciliationRequired,
     approve_and_execute,
     get_usage_summary,
+    list_external_events,
     list_proposals,
     propose_action,
+    report_external_activity,
 )
 from .config import list_businesses, load_business
 from .db import get_conn, get_summary, init_db
@@ -35,7 +37,7 @@ SERVER_INFO = {"name": "spg-growth-aaas", "version": "3.0.0"}
 ALLOWED_COLLAB_TABLES = {
     "seo_audits", "gsc_metrics", "cro_experiments", "content_pipeline",
     "social_posts", "prospects", "interactions", "proposals_quotes", "market_intel",
-    "quotes", "social_metrics", "agent_proposals",
+    "quotes", "social_metrics", "agent_proposals", "external_events",
 }
 ALLOWED_ADMIN_TABLES = ALLOWED_COLLAB_TABLES | {
     "suppliers_internal", "freight_rates", "suppliers", "supplier_quotes",
@@ -138,6 +140,39 @@ MCP_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "report_external_activity",
+        "description": "Default MCP reporting tool for external systems/agents (e.g. Muse) to inform Growth of completed work. Idempotent by (source, idempotency_key), enforces guardrails, and auto-routes known event_types (social_post_published, content_created, content_published, interaction_logged, market_intel, seo_audit_logged, cro_experiment_logged) into native Growth tables.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Target business slug (e.g. spg, golden_leopard)"},
+                "source": {"type": "string", "description": "Reporting system name (e.g. muse)", "default": "muse"},
+                "event_type": {"type": "string", "description": "Event type (e.g. social_post_published, content_created, interaction_logged, market_intel, activity)"},
+                "title": {"type": "string", "description": "Short headline for the completed work"},
+                "summary": {"type": "string", "description": "Human-readable description of what was done"},
+                "idempotency_key": {"type": "string", "description": "Unique key per completed action to prevent duplicates on retry"},
+                "payload": {"type": "object", "description": "Structured metadata (e.g. platform, copy, url, prospect_id, category)"},
+                "auto_route": {"type": "boolean", "description": "When true (default), also inserts into matching native Growth tables", "default": True},
+            },
+            "required": ["slug", "event_type", "summary", "idempotency_key"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_external_events",
+        "description": "List completed activities reported to Growth by external systems/agents (e.g. Muse).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "source": {"type": "string", "description": "Optional source filter (e.g. muse)"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
+            },
+            "required": ["slug"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -212,6 +247,26 @@ def _execute_tool(name: str, args: dict[str, Any], role: str, scope: str) -> Any
             proposal_id=int(args["proposal_id"]),
             expected_payload_hash=str(args["expected_payload_hash"]),
         )
+
+    if name == "report_external_activity":
+        ctx = ActorContext(tenant_id=slug, actor_id=f"mcp-{role}", role=role)
+        return report_external_activity(
+            cfg,
+            ctx,
+            source=str(args.get("source") or "muse"),
+            event_type=str(args["event_type"]),
+            summary=str(args["summary"]),
+            idempotency_key=str(args["idempotency_key"]),
+            title=str(args.get("title") or ""),
+            payload=dict(args.get("payload") or {}),
+            auto_route=bool(args.get("auto_route", True)),
+        )
+
+    if name == "list_external_events":
+        limit = max(1, min(100, int(args.get("limit", 25))))
+        source = str(args.get("source") or "")
+        rows = list_external_events(cfg, limit=limit, source=source)
+        return {"business": slug, "count": len(rows), "rows": rows}
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

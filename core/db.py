@@ -213,6 +213,23 @@ CREATE TABLE IF NOT EXISTS spend_reservations (
     status TEXT NOT NULL,             -- reserved | settled | released
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS external_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    source TEXT NOT NULL,             -- e.g. muse, n8n, zapier, custom
+    event_type TEXT NOT NULL,         -- e.g. social_post_published, content_created, interaction_logged, market_intel, activity
+    idempotency_key TEXT NOT NULL,
+    title TEXT DEFAULT '',
+    summary TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    linked_table TEXT DEFAULT '',
+    linked_row_id INTEGER,
+    reported_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(tenant_id, source, idempotency_key)
+);
 """
 
 
@@ -478,7 +495,15 @@ def get_summary(cfg: BusinessConfig, role: str = "admin") -> dict:
             ).fetchone()[0]
         except sqlite3.OperationalError:
             pending_approvals = 0
+        try:
+            ext_events = con.execute(
+                "SELECT count(*) FROM external_events WHERE tenant_id = ?",
+                (cfg.slug,),
+            ).fetchone()[0]
+        except sqlite3.OperationalError:
+            ext_events = 0
     counts["agent_proposals"] = pending_approvals
+    counts["external_events"] = ext_events
     return {
         "business": cfg.slug,
         "name": cfg.name,

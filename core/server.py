@@ -31,11 +31,13 @@ from .aaas_runtime import (
     ReconciliationRequired,
     approve_and_execute,
     get_usage_summary,
+    list_external_events,
     list_proposals,
     propose_action,
     reconcile_spend,
     reject_proposal,
     release_reservation,
+    report_external_activity,
     reserve_spend,
 )
 from .ui_template import render_dashboard_html, render_login_html
@@ -122,6 +124,16 @@ class ProposalApprove(BaseModel):
 
 class ProposalReject(BaseModel):
     reason: str = ""
+
+
+class ExternalEventReport(BaseModel):
+    source: str = "muse"
+    event_type: str = "activity"
+    title: str = ""
+    summary: str
+    idempotency_key: str
+    payload: dict = {}
+    auto_route: bool = True
 
 
 class NewOrganization(BaseModel):
@@ -403,6 +415,53 @@ def api_agent_usage(slug: str, x_growth_token: str | None = Header(default=None)
     require_tenant_access(x_growth_token, growth_session, slug)
     cfg = _load_business_or_http(slug)
     return get_usage_summary(cfg)
+
+
+@app.get("/api/{slug}/events")
+def api_list_events(
+    slug: str,
+    source: str = Query(default=""),
+    limit: int = Query(default=100, le=500),
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    tok = x_growth_token
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization.split(" ", 1)[1].strip()
+    require_tenant_access(tok, growth_session, slug)
+    cfg = _load_business_or_http(slug)
+    rows = list_external_events(cfg, limit=limit, source=source)
+    return {"business": slug, "count": len(rows), "rows": rows}
+
+
+@app.post("/api/{slug}/events")
+def api_report_event(
+    slug: str,
+    body: ExternalEventReport,
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    tok = x_growth_token
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization.split(" ", 1)[1].strip()
+    role = require_tenant_access(tok, growth_session, slug)
+    cfg = _load_business_or_http(slug)
+    try:
+        return report_external_activity(
+            cfg,
+            ActorContext(tenant_id=slug, actor_id=f"webhook-{role}", role=role),
+            source=body.source,
+            event_type=body.event_type,
+            summary=body.summary,
+            idempotency_key=body.idempotency_key,
+            title=body.title,
+            payload=body.payload,
+            auto_route=body.auto_route,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/{slug}/agent/proposals")
@@ -827,7 +886,7 @@ def api_table(
     allowed_collab = {
         "seo_audits", "gsc_metrics", "cro_experiments", "content_pipeline",
         "social_posts", "prospects", "interactions", "proposals_quotes", "market_intel",
-        "quotes", "social_metrics", "agent_proposals",
+        "quotes", "social_metrics", "agent_proposals", "external_events",
     }
     allowed_admin = allowed_collab | {"suppliers_internal", "freight_rates", "suppliers", "supplier_quotes"}
     allowed = allowed_admin if role == "admin" else allowed_collab

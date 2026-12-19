@@ -393,6 +393,93 @@ class GrowthAaaSTests(unittest.TestCase):
         done = _json.loads(app_r.json()["result"]["content"][0]["text"])
         self.assertEqual(done["status"], "executed")
 
+    def test_external_activity_reporting_mcp_and_webhook(self):
+        import json as _json
+
+        h_collab = {"Authorization": "Bearer collab-secret-456"}
+
+        # 1. Default path: Muse reports completed social post via MCP -> auto-routes into social_posts
+        mcp_payload = {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "report_external_activity",
+                "arguments": {
+                    "slug": "spg",
+                    "source": "muse",
+                    "event_type": "social_post_published",
+                    "title": "Muse LinkedIn Launch",
+                    "summary": "Muse published the Q4 industrial AI announcement on LinkedIn.",
+                    "idempotency_key": "muse-li-001",
+                    "payload": {"platform": "LinkedIn", "copy": "Industrial AI launch post", "language": "EN"},
+                },
+            },
+        }
+        r1 = self.client.post("/mcp", json=mcp_payload, headers=h_collab)
+        self.assertEqual(r1.status_code, 200)
+        self.assertFalse(r1.json()["result"]["isError"], r1.text)
+        ev1 = _json.loads(r1.json()["result"]["content"][0]["text"])
+        self.assertFalse(ev1["replayed"])
+        self.assertEqual(ev1["source"], "muse")
+        self.assertEqual(ev1["linked_table"], "social_posts")
+        self.assertIsNotNone(ev1["linked_row_id"])
+
+        # Exact replay returns replayed=True without creating duplicate rows
+        r1_dup = self.client.post("/mcp", json=mcp_payload, headers=h_collab)
+        self.assertFalse(r1_dup.json()["result"]["isError"])
+        ev1_dup = _json.loads(r1_dup.json()["result"]["content"][0]["text"])
+        self.assertTrue(ev1_dup["replayed"])
+        self.assertEqual(ev1_dup["id"], ev1["id"])
+
+        # Same idempotency_key with changed payload is rejected
+        bad_payload = dict(mcp_payload)
+        bad_payload["params"] = {
+            "name": "report_external_activity",
+            "arguments": {
+                **mcp_payload["params"]["arguments"],
+                "summary": "Changed summary",
+            },
+        }
+        r1_conflict = self.client.post("/mcp", json=bad_payload, headers=h_collab)
+        self.assertTrue(r1_conflict.json()["result"]["isError"])
+
+        # 2. HTTP Webhook path: POST /api/spg/events auto-routes into content_pipeline
+        w1 = self.client.post(
+            "/api/spg/events",
+            json={
+                "source": "muse",
+                "event_type": "content_published",
+                "title": "Predictive Maintenance Whitepaper",
+                "summary": "Muse generated and published the whitepaper PDF.",
+                "idempotency_key": "muse-doc-001",
+                "payload": {"content_type": "Whitepaper", "url": "https://www.predictim-globe.com/wp-1"},
+            },
+            headers=h_collab,
+        )
+        self.assertEqual(w1.status_code, 200, w1.text)
+        wb = w1.json()
+        self.assertFalse(wb["replayed"])
+        self.assertEqual(wb["linked_table"], "content_pipeline")
+
+        # Guardrail blocks forbidden term on inbound webhook
+        blocked = self.client.post(
+            "/api/spg/events",
+            json={
+                "source": "muse",
+                "event_type": "activity",
+                "summary": "Mentioned secret-oem-factory in public report",
+                "idempotency_key": "muse-bad-1",
+            },
+            headers=h_collab,
+        )
+        self.assertEqual(blocked.status_code, 400)
+
+        # GET /api/spg/events?source=muse lists both events
+        listed = self.client.get("/api/spg/events?source=muse", headers=h_collab)
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.json()["count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

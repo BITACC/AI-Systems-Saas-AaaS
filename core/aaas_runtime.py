@@ -310,3 +310,201 @@ def list_proposals(cfg: BusinessConfig, limit: int = 100) -> list[dict[str, Any]
             (cfg.slug, limit),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def _route_external_event(
+    con,
+    source: str,
+    event_type: str,
+    title: str,
+    summary: str,
+    payload: dict[str, Any],
+    ts: str,
+) -> tuple[str, int | None]:
+    """Auto-routes well-known external event types into native Growth tables within the same transaction."""
+    et = event_type.strip().lower()
+    if et in ("social_post_published", "social_post_created"):
+        default_status = "Published" if et == "social_post_published" else "Planned"
+        cur = con.execute(
+            "INSERT INTO social_posts (platform, format, language, title, copy, asset_path, scheduled_at, status, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                str(payload.get("platform") or "LinkedIn"),
+                str(payload.get("format") or "External Post"),
+                str(payload.get("language") or "EN"),
+                str(payload.get("title") or title or f"{source} post"),
+                str(payload.get("copy") or summary),
+                str(payload.get("asset_path") or payload.get("url") or ""),
+                str(payload.get("scheduled_at") or payload.get("published_at") or ts),
+                str(payload.get("status") or default_status),
+                ts,
+            ),
+        )
+        return "social_posts", int(cur.lastrowid) if cur.lastrowid is not None else None
+
+    if et in ("content_created", "content_published"):
+        default_status = "Published" if et == "content_published" else "Drafted"
+        cur = con.execute(
+            "INSERT INTO content_pipeline (title, content_type, target_keyword, target_audience, target_url, cta_goal, status, notes, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                str(payload.get("title") or title or summary[:120]),
+                str(payload.get("content_type") or "Article"),
+                str(payload.get("target_keyword") or ""),
+                str(payload.get("target_audience") or ""),
+                str(payload.get("target_url") or payload.get("url") or ""),
+                str(payload.get("cta_goal") or ""),
+                str(payload.get("status") or default_status),
+                str(payload.get("notes") or summary),
+                ts,
+            ),
+        )
+        return "content_pipeline", int(cur.lastrowid) if cur.lastrowid is not None else None
+
+    if et == "interaction_logged":
+        cur = con.execute(
+            "INSERT INTO interactions (prospect_id, channel, direction, subject, body, agent_model, created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (
+                payload.get("prospect_id"),
+                str(payload.get("channel") or source),
+                str(payload.get("direction") or "outbound"),
+                str(payload.get("subject") or title or f"{source} activity"),
+                str(payload.get("body") or summary),
+                f"external:{source}",
+                ts,
+            ),
+        )
+        return "interactions", int(cur.lastrowid) if cur.lastrowid is not None else None
+
+    if et == "market_intel":
+        cur = con.execute(
+            "INSERT INTO market_intel (category, title, summary, source_url, action_item, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                str(payload.get("category") or source),
+                str(payload.get("title") or title or f"{source} intel"),
+                str(payload.get("summary") or summary),
+                str(payload.get("source_url") or ""),
+                str(payload.get("action_item") or ""),
+                ts,
+            ),
+        )
+        return "market_intel", int(cur.lastrowid) if cur.lastrowid is not None else None
+
+    if et == "seo_audit_logged":
+        cur = con.execute(
+            "INSERT INTO seo_audits (audit_date, category, page_url, issue, impact, recommendation, status, owner, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                ts[:10],
+                str(payload.get("category") or "Technical"),
+                str(payload.get("page_url") or ""),
+                str(payload.get("issue") or payload.get("issue_type") or title or "External SEO Finding"),
+                str(payload.get("impact") or payload.get("severity") or "Medium"),
+                str(payload.get("recommendation") or summary),
+                str(payload.get("status") or "Open"),
+                f"external:{source}",
+                ts,
+            ),
+        )
+        return "seo_audits", int(cur.lastrowid) if cur.lastrowid is not None else None
+
+    if et == "cro_experiment_logged":
+        cur = con.execute(
+            "INSERT INTO cro_experiments (name, page_url, funnel_stage, hypothesis, change_summary, primary_metric, status, notes, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                str(payload.get("name") or title or f"{source} experiment"),
+                str(payload.get("page_url") or ""),
+                str(payload.get("funnel_stage") or "Hero/Hook"),
+                str(payload.get("hypothesis") or title or summary),
+                str(payload.get("change_summary") or summary),
+                str(payload.get("primary_metric") or payload.get("metric") or "Conversion Rate (%)"),
+                str(payload.get("status") or "Planned"),
+                str(payload.get("notes") or summary),
+                ts,
+            ),
+        )
+        return "cro_experiments", int(cur.lastrowid) if cur.lastrowid is not None else None
+
+    return "", None
+
+
+def report_external_activity(
+    cfg: BusinessConfig,
+    ctx: ActorContext,
+    source: str,
+    event_type: str,
+    summary: str,
+    idempotency_key: str,
+    title: str = "",
+    payload: dict[str, Any] | None = None,
+    auto_route: bool = True,
+) -> dict[str, Any]:
+    """Idempotently records completed work reported by an external agent/system (e.g. Muse) via MCP or Webhook."""
+    src = source.strip().lower()
+    et = event_type.strip()
+    summ = summary.strip()
+    idem = idempotency_key.strip()
+    ttl = title.strip()
+    if not src or not et or not summ or not idem:
+        raise ValueError("source, event_type, summary, and idempotency_key are all required")
+    body_payload = dict(payload or {})
+    canonical = json.dumps(body_payload, sort_keys=True, separators=(",", ":"))
+    assert_guardrails(cfg, f"{ttl}\n{summ}\n{canonical}", country=str(body_payload.get("country", "")))
+    payload_hash = hashlib.sha256(
+        json.dumps(
+            {"source": src, "event_type": et, "title": ttl, "summary": summ, "payload": body_payload},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+    init_db(cfg)
+    ts = now_iso()
+    with get_conn(cfg, immediate=True) as con:
+        existing = con.execute(
+            "SELECT * FROM external_events WHERE tenant_id = ? AND source = ? AND idempotency_key = ?",
+            (ctx.tenant_id, src, idem),
+        ).fetchone()
+        if existing:
+            if existing["payload_hash"] != payload_hash:
+                raise ValueError("Idempotency key reused with a different payload")
+            out = dict(existing)
+            out["replayed"] = True
+            return out
+
+        linked_table, linked_row_id = ("", None)
+        if auto_route:
+            linked_table, linked_row_id = _route_external_event(con, src, et, ttl, summ, body_payload, ts)
+
+        cur = con.execute(
+            "INSERT INTO external_events "
+            "(tenant_id, source, event_type, idempotency_key, title, summary, payload_json, payload_hash, linked_table, linked_row_id, reported_by, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ctx.tenant_id, src, et, idem, ttl, summ, canonical, payload_hash, linked_table, linked_row_id, ctx.actor_id, ts),
+        )
+        row = con.execute("SELECT * FROM external_events WHERE id = ?", (cur.lastrowid,)).fetchone()
+        out = dict(row)
+        out["replayed"] = False
+
+    route_note = f" -> {linked_table}#{linked_row_id}" if linked_table else ""
+    append_handoff(cfg, f"External report [{src}/{et}] key={idem}{route_note}: {ttl or summ[:100]}")
+    return out
+
+
+def list_external_events(cfg: BusinessConfig, limit: int = 100, source: str = "") -> list[dict[str, Any]]:
+    init_db(cfg)
+    with get_conn(cfg) as con:
+        if source.strip():
+            rows = con.execute(
+                "SELECT * FROM external_events WHERE tenant_id = ? AND source = ? ORDER BY id DESC LIMIT ?",
+                (cfg.slug, source.strip().lower(), limit),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT * FROM external_events WHERE tenant_id = ? ORDER BY id DESC LIMIT ?",
+                (cfg.slug, limit),
+            ).fetchall()
+    return [dict(r) for r in rows]

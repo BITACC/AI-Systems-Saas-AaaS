@@ -441,6 +441,10 @@ code{font-family:var(--mono);background:var(--accent-soft);color:var(--accent);p
       <span class="nav-left"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Approval Inbox</span>
       <span class="nav-cnt" id="cnt_agent_proposals">0</span>
     </div>
+    <div class="nav-item" data-tab="external_events" onclick="openSection('external_events',this)">
+      <span class="nav-left"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>External Events</span>
+      <span class="nav-cnt" id="cnt_external_events">0</span>
+    </div>
 
     <div class="nav-group">Pipeline &amp; Revenue</div>
     <div class="nav-item" data-tab="prospects" onclick="openSection('prospects',this)">
@@ -906,7 +910,7 @@ async function openSection(tab, navEl){
   if(targetNav) targetNav.classList.add('active');
 
   const labelMap = {
-    overview:'Overview & Analytics', approvals:'AaaS Approval Inbox', prospects:'CRM / Prospects', interactions:'Interactions',
+    overview:'Overview & Analytics', approvals:'AaaS Approval Inbox', external_events:'External Events (MCP / Webhooks)', prospects:'CRM / Prospects', interactions:'Interactions',
     proposals_quotes:'Quotes & Deals', suppliers_internal:'Suppliers (Admin)', supplier_quotes:'Supplier Quotes (Admin)',
     freight_rates:'Freight Rates (Admin)', seo_audits:'SEO & GEO Audits', gsc_wins:'GSC Quick Wins',
     cro_experiments:'CRO Experiments', content_pipeline:'Content Pipeline', social_posts:'Social Calendar',
