@@ -230,6 +230,29 @@ CREATE TABLE IF NOT EXISTS external_events (
     created_at TEXT NOT NULL,
     UNIQUE(tenant_id, source, idempotency_key)
 );
+
+CREATE TABLE IF NOT EXISTS social_metrics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL,
+    post_ref TEXT NOT NULL,
+    views INTEGER DEFAULT 0,
+    engagements INTEGER DEFAULT 0,
+    whatsapp_clicks INTEGER DEFAULT 0,
+    recorded_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS marketing_learnings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL,           -- social_video | social_image | conversion_cro | seo_gsc | outreach_bd | external_hypothesis
+    status TEXT DEFAULT 'verified',   -- verified | hypothesis | testing | discarded
+    finding TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    action_change TEXT NOT NULL,
+    conversion_impact TEXT DEFAULT '',
+    media_ref TEXT DEFAULT '',
+    source_url TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -579,6 +602,10 @@ def build_live_agent_context(cfg: BusinessConfig, role: str = "admin") -> str:
         intel = _fetch(con, "SELECT category, title, summary FROM market_intel ORDER BY id DESC LIMIT ?", 5)
         if intel:
             sections.append(f"MARKET INTEL: {intel}")
+
+        learnings = _fetch(con, "SELECT category, status, finding, action_change, conversion_impact, created_at FROM marketing_learnings ORDER BY id DESC LIMIT ?", 10)
+        if learnings:
+            sections.append(f"VERIFIED MARKETING LEARNINGS & ACTIVE HYPOTHESES ({len(learnings)}): {learnings}")
 
         if role == "admin":
             sq = _fetch(con, "SELECT * FROM supplier_quotes ORDER BY id DESC LIMIT ?", 8)

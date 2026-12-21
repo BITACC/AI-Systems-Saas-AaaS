@@ -37,6 +37,7 @@ from .observer import (
     send_telegram_alert,
     sync_social_analytics,
 )
+from .strategist import run_weekly_strategy_review
 
 logging.basicConfig(
     level=logging.INFO,
@@ -126,10 +127,30 @@ def run_morning_briefing() -> None:
         log.exception("Morning briefing failed")
 
 
+def run_weekly_strategy_cycle() -> None:
+    """Every Monday 09:00: conversion-first analysis, web strategy research, persistent learning & proposal-only queue."""
+    for slug in list_businesses():
+        try:
+            cfg = load_business(slug)
+            res = run_weekly_strategy_review(cfg, include_web_research=True, queue_proposals=True)
+            msg = (
+                f"Weekly Conversion & Learning Digest — {cfg.name} ({res['date']})\n\n"
+                f"{res['summary']}\n\n"
+                f"New learnings saved: {len(res['saved_learning_ids'])}\n"
+                f"Approval Inbox proposal ID: {res['proposal_id'] or 'none'}\n"
+                "Mode: Observe + Propose Only (nothing published or sent without your approval)."
+            )
+            send_telegram_alert(msg)
+            log.info("Weekly strategy review done business=%s learnings=%s proposal=%s", slug, res["saved_learning_ids"], res["proposal_id"])
+        except Exception:
+            log.exception("Weekly strategy review failed for business=%s", slug)
+
+
 if __name__ == "__main__":
     log.info("Multi-Business 24/7 Observe-Only Growth Scheduler started.")
     last_daily_date: datetime.date | None = None
     last_briefing_date: datetime.date | None = None
+    last_strategy_date: datetime.date | None = None
     last_health_ts = 0.0
     last_imap_ts = 0.0
     last_social_ts = 0.0
@@ -163,6 +184,11 @@ if __name__ == "__main__":
             if now.hour == 8 and now.minute == 30 and last_briefing_date != now.date():
                 run_morning_briefing()
                 last_briefing_date = now.date()
+
+            # 6. Weekly Monday 09:00: AI Conversion Strategist, Web Research & Learning Loop (Propose-Only)
+            if now.weekday() == 0 and now.hour == 9 and now.minute == 0 and last_strategy_date != now.date():
+                run_weekly_strategy_cycle()
+                last_strategy_date = now.date()
         except Exception:
             log.exception("Scheduler loop iteration error")
         time.sleep(30)

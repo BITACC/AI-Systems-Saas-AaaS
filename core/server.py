@@ -886,7 +886,7 @@ def api_table(
     allowed_collab = {
         "seo_audits", "gsc_metrics", "cro_experiments", "content_pipeline",
         "social_posts", "prospects", "interactions", "proposals_quotes", "market_intel",
-        "quotes", "social_metrics", "agent_proposals", "external_events",
+        "quotes", "social_metrics", "agent_proposals", "external_events", "marketing_learnings",
     }
     allowed_admin = allowed_collab | {"suppliers_internal", "freight_rates", "suppliers", "supplier_quotes"}
     allowed = allowed_admin if role == "admin" else allowed_collab

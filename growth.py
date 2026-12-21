@@ -25,6 +25,7 @@ from core.audit_runner import run_live_seo_audit
 from core.gsc_ga4_sync import sync_gsc_api, sync_ga4_api
 from core.db_sync import backup_local, sync_postgres_to_sqlite, sync_sqlite_to_postgres
 from core.observer import build_daily_briefing, observe_imap_inbox, send_telegram_alert, sync_social_analytics
+from core.strategist import analyze_media_asset, run_weekly_strategy_review
 
 
 def main() -> None:
@@ -59,6 +60,17 @@ def main() -> None:
     p_obs.add_argument("--all", action="store_true", help="Observe all configured businesses")
     p_obs.add_argument("--check-imap", action="store_true", help="Also run read-only IMAP inbox check")
     p_obs.add_argument("--notify", action="store_true", help="Send the briefing to Telegram Admin chat")
+
+    p_strat = sub.add_parser("strategist", help="Run conversion-first weekly AI strategist, web research & learning loop (propose-only)")
+    p_strat.add_argument("--no-web", action="store_true", help="Skip live Google Search strategy research")
+    p_strat.add_argument("--no-propose", action="store_true", help="Do not queue Approval Inbox proposals")
+    p_strat.add_argument("--notify", action="store_true", help="Send digest to Telegram Admin chat")
+
+    p_media = sub.add_parser("analyze-media", help="Multimodal Gemini video/image analysis correlated with performance metrics")
+    p_media.add_argument("file_path", help="Path to local .mp4, .jpg, or .png creative")
+    p_media.add_argument("--views", type=int, default=0)
+    p_media.add_argument("--clicks", type=int, default=0)
+    p_media.add_argument("--conversions", type=int, default=0)
 
     args = ap.parse_args()
 
@@ -174,6 +186,27 @@ def main() -> None:
                 print(f"[IMAP {s}] status={res.get('status')} new={len(res.get('new_messages') or [])}")
         if args.notify:
             print("Telegram:", send_telegram_alert(briefing))
+        return
+
+    if args.cmd == "strategist":
+        res = run_weekly_strategy_review(
+            cfg,
+            include_web_research=not args.no_web,
+            queue_proposals=not args.no_propose,
+        )
+        print(f"=== Weekly Conversion Strategist ({cfg.name}) ===")
+        print(res["summary"])
+        print(f"Saved learnings: {res['saved_learning_ids']} | Proposal ID: {res['proposal_id']} | Web research: {res['web_research_status']}")
+        if res.get("web_sources"):
+            print("Web sources:", [s["url"] for s in res["web_sources"]])
+        if args.notify:
+            print("Telegram:", send_telegram_alert(f"Weekly Conversion Digest — {cfg.name}\n\n{res['summary']}"))
+        return
+
+    if args.cmd == "analyze-media":
+        metrics = {"views": args.views, "clicks": args.clicks, "conversions": args.conversions} if any((args.views, args.clicks, args.conversions)) else None
+        res = analyze_media_asset(cfg, args.file_path, metrics=metrics, save_learning=True)
+        print(res)
         return
 
 
