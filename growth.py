@@ -24,6 +24,7 @@ from core.cro_engine import list_experiments
 from core.audit_runner import run_live_seo_audit
 from core.gsc_ga4_sync import sync_gsc_api, sync_ga4_api
 from core.db_sync import backup_local, sync_postgres_to_sqlite, sync_sqlite_to_postgres
+from core.observer import build_daily_briefing, observe_imap_inbox, send_telegram_alert, sync_social_analytics
 
 
 def main() -> None:
@@ -53,6 +54,11 @@ def main() -> None:
 
     p_sync = sub.add_parser("sync-db", help="Sync between local SQLite .db and PostgreSQL or create an online backup")
     p_sync.add_argument("--direction", choices=("sqlite-to-pg", "pg-to-sqlite", "backup-local"), default="backup-local")
+
+    p_obs = sub.add_parser("observe", help="Run observe-only health, business state, and optional read-only IMAP check (never sends)")
+    p_obs.add_argument("--all", action="store_true", help="Observe all configured businesses")
+    p_obs.add_argument("--check-imap", action="store_true", help="Also run read-only IMAP inbox check")
+    p_obs.add_argument("--notify", action="store_true", help="Send the briefing to Telegram Admin chat")
 
     args = ap.parse_args()
 
@@ -155,6 +161,20 @@ def main() -> None:
     if args.cmd == "serve":
         import uvicorn
         uvicorn.run("core.server:app", host=args.host, port=args.port, reload=False)
+        return
+
+    if args.cmd == "observe":
+        target_slugs = list_businesses() if args.all else [cfg.slug]
+        briefing = build_daily_briefing(target_slugs, include_health=True)
+        print(briefing)
+        if args.check_imap:
+            for s in target_slugs:
+                c = load_business(s)
+                res = observe_imap_inbox(c)
+                print(f"[IMAP {s}] status={res.get('status')} new={len(res.get('new_messages') or [])}")
+        if args.notify:
+            print("Telegram:", send_telegram_alert(briefing))
+        return
 
 
 if __name__ == "__main__":

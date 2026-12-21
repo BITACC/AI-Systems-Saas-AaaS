@@ -54,6 +54,9 @@ flowchart LR
 
 | Document | Contents |
 |---|---|
+| **[System Capabilities & Usage Guide](docs/SYSTEM_CAPABILITIES_AND_USAGE.md)** | Complete headline inventory of what the system can do and how to call every capability (Web UI, AI Skills, CLI, MCP, REST API, Telegram) |
+| **[24/7 Observe-Only Activation & TODO](docs/TODO_24_7_ACTIVATION.md)** | What is built for 24/7 observe-only monitoring (health, read-only IMAP, Telegram briefings) and remaining API keys/VPS deployment TODOs |
+| **[API Keys & Configuration Reference](docs/API_KEYS_AND_CONFIG.md)** | Full inventory of all `.env` keys, owner accounts (`golden.leopard.adm`, `itba.director@gmail.com`, Hostinger, Meta, LinkedIn), and VPS sync steps |
 | **[Architecture & Data Model](docs/ARCHITECTURE.md)** | Multi-tenant isolation, 3-tier RBAC, HMAC session signing, AaaS approval state machine, spend caps, 13-table schema, and frontend architecture |
 | **[REST API & MCP Reference](docs/API_AND_MCP.md)** | Complete HTTP endpoint reference, authentication, MCP Streamable HTTP & stdio setup, and all 8 MCP tool schemas |
 | **[Operations, Sync & Testing](docs/OPERATIONS.md)** | VPS Docker Compose setup, PostgreSQL ↔ SQLite sync commands, `.env` reference, organization onboarding, Playwright E2E, and incident recovery |
