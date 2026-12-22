@@ -102,7 +102,8 @@ def run_imap_observation() -> None:
                     f"Subject: {msg['subject']}\n"
                     f"Received: {msg['received']}\n"
                     f"Preview: {msg['preview']}\n\n"
-                    "No reply was sent. Review before replying."
+                    "No reply was sent. Review before replying.",
+                    cfg=cfg,
                 )
         except Exception:
             log.exception("IMAP observation failed for business=%s", slug)
@@ -140,7 +141,7 @@ def run_weekly_strategy_cycle() -> None:
                 f"Approval Inbox proposal ID: {res['proposal_id'] or 'none'}\n"
                 "Mode: Observe + Propose Only (nothing published or sent without your approval)."
             )
-            send_telegram_alert(msg)
+            send_telegram_alert(msg, cfg=cfg)
             log.info("Weekly strategy review done business=%s learnings=%s proposal=%s", slug, res["saved_learning_ids"], res["proposal_id"])
         except Exception:
             log.exception("Weekly strategy review failed for business=%s", slug)

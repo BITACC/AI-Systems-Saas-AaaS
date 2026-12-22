@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import hmac
+import json
 import logging
 import os
 from pathlib import Path
@@ -46,6 +47,14 @@ from .cro_engine import add_experiment
 from .audit_runner import run_live_seo_audit
 from .gsc_ga4_sync import sync_gsc_api, sync_ga4_api
 from .mcp_server import handle_mcp_request
+from .connectors import (
+    delete_org_connector,
+    get_org_connector_secret,
+    list_org_connectors,
+    save_org_connector,
+    test_org_connector,
+)
+from .observer import send_telegram_alert
 
 logging.basicConfig(
     level=logging.INFO,
@@ -134,6 +143,10 @@ class ExternalEventReport(BaseModel):
     idempotency_key: str
     payload: dict = {}
     auto_route: bool = True
+
+
+class OrgConnectorPayload(BaseModel):
+    fields: dict = {}
 
 
 class NewOrganization(BaseModel):
@@ -462,6 +475,187 @@ def api_report_event(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/{slug}/connectors")
+def api_list_org_connectors(
+    slug: str,
+    request: Request,
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    role = require_tenant_access(x_growth_token, growth_session, slug)
+    cfg = _load_business_or_http(slug)
+    base_url = str(request.base_url).rstrip("/")
+    return {"business": slug, "role": role, "can_edit": role == "admin", "connectors": list_org_connectors(cfg, base_url=base_url)}
+
+
+@app.post("/api/{slug}/connectors/{channel}")
+def api_save_org_connector(
+    slug: str,
+    channel: str,
+    body: OrgConnectorPayload,
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    role = require_tenant_access(x_growth_token, growth_session, slug)
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="Only Org Admin or Super-Admin can configure organization channels.")
+    cfg = _load_business_or_http(slug)
+    try:
+        return save_org_connector(cfg, channel, body.fields, actor=f"{slug}:{role}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/{slug}/connectors/{channel}")
+def api_delete_org_connector(
+    slug: str,
+    channel: str,
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    role = require_tenant_access(x_growth_token, growth_session, slug)
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="Only Org Admin or Super-Admin can disconnect organization channels.")
+    cfg = _load_business_or_http(slug)
+    try:
+        return delete_org_connector(cfg, channel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/{slug}/connectors/{channel}/test")
+def api_test_org_connector(
+    slug: str,
+    channel: str,
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    role = require_tenant_access(x_growth_token, growth_session, slug)
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="Only Org Admin or Super-Admin can test organization channels.")
+    cfg = _load_business_or_http(slug)
+    try:
+        return test_org_connector(cfg, channel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/webhooks/whatsapp/{slug}")
+def webhook_whatsapp_verify(
+    slug: str,
+    hub_mode: str = Query(default="", alias="hub.mode"),
+    hub_verify_token: str = Query(default="", alias="hub.verify_token"),
+    hub_challenge: str = Query(default="", alias="hub.challenge"),
+):
+    cfg = _load_business_or_http(slug)
+    org_wa = get_org_connector_secret(cfg, "whatsapp")
+    expected = (org_wa.get("verify_token") or os.getenv("WHATSAPP_VERIFY_TOKEN") or "").strip()
+    if hub_mode == "subscribe" and expected and hmac.compare_digest(hub_verify_token, expected):
+        return Response(content=hub_challenge, media_type="text/plain")
+    raise HTTPException(status_code=403, detail="Invalid WhatsApp webhook verification token")
+
+
+@app.post("/webhooks/whatsapp/{slug}")
+async def webhook_whatsapp_inbound(slug: str, request: Request):
+    """Strictly OBSERVE-ONLY Meta WhatsApp Cloud API webhook: logs inbound messages and alerts Telegram; NEVER auto-replies."""
+    cfg = _load_business_or_http(slug)
+    init_db(cfg)
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    logged = 0
+    ts = now_iso()
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            val = change.get("value") or {}
+            contacts = {c.get("wa_id"): (c.get("profile") or {}).get("name", "") for c in (val.get("contacts") or [])}
+            for msg in val.get("messages") or []:
+                mid = str(msg.get("id") or uuid.uuid4().hex)
+                sender = str(msg.get("from") or "unknown")
+                sender_name = contacts.get(sender, "")
+                mtype = str(msg.get("type") or "text")
+                body_text = (msg.get("text") or {}).get("body", "") if mtype == "text" else f"[{mtype} message]"
+                idem = f"wa:{mid}"
+                p_json = json.dumps({"from": sender, "name": sender_name, "type": mtype, "body": body_text[:400], "observe_only": True}, sort_keys=True)
+                p_hash = hashlib.sha256(p_json.encode("utf-8")).hexdigest()
+                with get_conn(cfg, immediate=True) as con:
+                    exists = con.execute(
+                        "SELECT id FROM external_events WHERE tenant_id = ? AND source = 'whatsapp-webhook' AND idempotency_key = ?",
+                        (cfg.slug, idem),
+                    ).fetchone()
+                    if exists:
+                        continue
+                    cur = con.execute(
+                        "INSERT INTO interactions (prospect_id, channel, direction, subject, body, agent_model, created_at) "
+                        "VALUES (NULL, 'WhatsApp', 'inbound', ?, ?, 'whatsapp-webhook:observe-only', ?)",
+                        (f"WhatsApp from {sender_name or sender}", f"From {sender} ({sender_name}): {body_text[:400]}", ts),
+                    )
+                    con.execute(
+                        "INSERT INTO external_events (tenant_id, source, event_type, idempotency_key, title, summary, payload_json, payload_hash, linked_table, linked_row_id, reported_by, created_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (cfg.slug, "whatsapp-webhook", "inbound_whatsapp_observed", idem, f"WhatsApp from {sender_name or sender}", body_text[:300], p_json, p_hash, "interactions", cur.lastrowid, "webhook:observe-only", ts),
+                    )
+                logged += 1
+                send_telegram_alert(
+                    f"New WhatsApp Message (Observe-Only) — {cfg.name}\n"
+                    f"From: {sender_name or sender} ({sender})\n"
+                    f"Message: {body_text[:300]}\n\n"
+                    "No auto-reply was sent. Review before replying.",
+                    cfg=cfg,
+                )
+    return {"status": "ok", "logged": logged, "mode": "observe_only"}
+
+
+@app.post("/webhooks/phone/{slug}")
+async def webhook_phone_inbound(slug: str, request: Request):
+    """Strictly OBSERVE-ONLY Twilio/Telnyx inbound call & SMS webhook: logs event and alerts Telegram; NEVER auto-replies."""
+    cfg = _load_business_or_http(slug)
+    init_db(cfg)
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        data = await request.json()
+    else:
+        form = await request.form()
+        data = dict(form)
+    caller = str(data.get("From") or data.get("from") or "unknown")
+    called = str(data.get("To") or data.get("to") or "")
+    sms_body = str(data.get("Body") or data.get("text") or "")
+    call_sid = str(data.get("CallSid") or data.get("MessageSid") or data.get("id") or uuid.uuid4().hex)
+    kind = "SMS" if sms_body else "Call"
+    ts = now_iso()
+    idem = f"phone:{call_sid}"
+    p_json = json.dumps({"kind": kind, "from": caller, "to": called, "body": sms_body[:400], "observe_only": True}, sort_keys=True)
+    p_hash = hashlib.sha256(p_json.encode("utf-8")).hexdigest()
+    with get_conn(cfg, immediate=True) as con:
+        exists = con.execute(
+            "SELECT id FROM external_events WHERE tenant_id = ? AND source = 'phone-webhook' AND idempotency_key = ?",
+            (cfg.slug, idem),
+        ).fetchone()
+        if not exists:
+            cur = con.execute(
+                "INSERT INTO interactions (prospect_id, channel, direction, subject, body, agent_model, created_at) "
+                "VALUES (NULL, ?, 'inbound', ?, ?, 'phone-webhook:observe-only', ?)",
+                (f"Phone-{kind}", f"Inbound {kind} from {caller}", sms_body[:400] or f"Inbound call from {caller} to {called}", ts),
+            )
+            con.execute(
+                "INSERT INTO external_events (tenant_id, source, event_type, idempotency_key, title, summary, payload_json, payload_hash, linked_table, linked_row_id, reported_by, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (cfg.slug, "phone-webhook", f"inbound_{kind.lower()}_observed", idem, f"Inbound {kind} from {caller}", sms_body[:300] or f"Call from {caller}", p_json, p_hash, "interactions", cur.lastrowid, "webhook:observe-only", ts),
+            )
+            send_telegram_alert(
+                f"Inbound {kind} (Observe-Only) — {cfg.name}\n"
+                f"From: {caller}\n"
+                f"{('Message: ' + sms_body[:300]) if sms_body else 'Incoming phone call logged.'}\n\n"
+                "No auto-reply was sent.",
+                cfg=cfg,
+            )
+    if "application/json" in ctype:
+        return {"status": "ok", "kind": kind, "mode": "observe_only"}
+    return Response(content='<?xml version="1.0" encoding="UTF-8"?><Response></Response>', media_type="application/xml")
 
 
 @app.get("/api/{slug}/agent/proposals")

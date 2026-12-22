@@ -851,6 +851,33 @@ async function saveKeys(){
   openSection('connect');
 }
 
+async function saveOrgConnector(channel){
+  const inputs = document.querySelectorAll(`[data-org-ch="${channel}"]`);
+  const fields = {};
+  inputs.forEach(el => { fields[el.dataset.orgKey] = (el.value || '').trim(); });
+  const r = await fetch(`/api/${SLUG}/connectors/${encodeURIComponent(channel)}`, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({fields})
+  }).then(x=>x.json());
+  if(r.detail){ showToast('Error: ' + r.detail); return; }
+  showToast(`Saved ${channel} for ${SLUG} (encrypted).`);
+  openSection('connect');
+}
+
+async function testOrgConnector(channel){
+  const r = await fetch(`/api/${SLUG}/connectors/${encodeURIComponent(channel)}/test`, {method:'POST'}).then(x=>x.json());
+  if(r.detail){ showToast('Error: ' + r.detail); return; }
+  showToast(`${channel}: ${r.ok ? 'OK' : 'Failed'} — ${r.note || ''}`);
+  openSection('connect');
+}
+
+async function disconnectOrgConnector(channel){
+  if(!confirm(`Disconnect ${channel} from ${SLUG}?`)) return;
+  const r = await fetch(`/api/${SLUG}/connectors/${encodeURIComponent(channel)}`, {method:'DELETE'}).then(x=>x.json());
+  if(r.detail){ showToast('Error: ' + r.detail); return; }
+  showToast(`Disconnected ${channel}.`);
+  openSection('connect');
+}
+
 async function createOrg(){
   const slug = (document.getElementById('org_slug')?.value || '').trim().toLowerCase();
   const name = (document.getElementById('org_name')?.value || '').trim();
@@ -1056,10 +1083,52 @@ async function openSection(tab, navEl){
   }
 
   if(tab === 'connect'){
-    const st = await fetch('/api/admin/connectors').then(x=>x.json());
+    const [st, orgConn] = await Promise.all([
+      fetch('/api/admin/connectors').then(x=>x.json()),
+      fetch(`/api/${SLUG}/connectors`).then(x=>x.json()),
+    ]);
     if(st.detail){ view.innerHTML = `<div class="panel-card"><b>Access Restricted:</b> ${escapeHtml(st.detail)}</div>`; return; }
     const pills = Object.entries(st.status).map(([k,ok])=>`<span class="pill ${ok?'ok':'err'}" style="margin:3px">${escapeHtml(k)}: ${ok?'Connected':'Not set'}</span>`).join('');
-    let adminSection = `<div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--muted);font-size:12.5px"><b>Read-Only View:</b> Only the Global Super-Admin can modify global API keys and cross-org accounts.</div>`;
+
+    const canEditOrg = !!orgConn.can_edit;
+    const orgCards = (orgConn.connectors || []).map(c => {
+      const badgeCls = c.status === 'verified' ? 'ok' : (c.connected ? 'ok' : '');
+      const badgeTxt = c.status === 'verified' ? 'Verified' : (c.connected ? 'Configured' : 'Not Connected');
+      const fieldsHtml = (c.fields || []).map(f => `
+        <div style="margin-bottom:6px">
+          <label style="display:block;font-size:11px;color:var(--muted);margin-bottom:2px">${escapeHtml(f.label)}</label>
+          <input class="fld" style="width:100%;box-sizing:border-box" data-org-ch="${escapeHtml(c.channel)}" data-org-key="${escapeHtml(f.key)}"
+            type="${f.secret ? 'password' : 'text'}"
+            value="${escapeHtml(f.value || '')}"
+            placeholder="${f.secret && f.has_value ? 'Saved (leave blank to keep)' : escapeHtml(f.label)}"
+            ${canEditOrg ? '' : 'disabled'}>
+        </div>`).join('');
+      const webhookHtml = c.webhook_url
+        ? `<div style="font-size:11px;font-family:var(--mono);color:var(--muted);background:var(--bg);padding:6px 8px;border-radius:6px;margin:6px 0;word-break:break-all">Webhook (Observe-Only): ${escapeHtml(c.webhook_url)}</div>`
+        : '';
+      const noteHtml = c.last_test_note
+        ? `<div style="font-size:11.5px;color:var(--muted);margin-top:4px">${escapeHtml(c.last_test_note)}</div>`
+        : '';
+      const actionsHtml = canEditOrg
+        ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+             <button class="btn" type="button" onclick="saveOrgConnector('${escapeHtml(c.channel)}')">Save</button>
+             <button class="btn btn-ghost" type="button" onclick="testOrgConnector('${escapeHtml(c.channel)}')">Test</button>
+             ${c.connected ? `<button class="btn btn-ghost" type="button" style="color:var(--err-fg)" onclick="disconnectOrgConnector('${escapeHtml(c.channel)}')">Disconnect</button>` : ''}
+           </div>`
+        : '';
+      return `<div class="prop-card" style="flex-direction:column;align-items:stretch">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <div><b>${escapeHtml(c.label)}</b> <span style="font-size:11px;color:var(--muted)">(${escapeHtml(c.category)})</span></div>
+          <span class="pill ${badgeCls}">${escapeHtml(badgeTxt)}</span>
+        </div>
+        ${webhookHtml}
+        ${fieldsHtml}
+        ${noteHtml}
+        ${actionsHtml}
+      </div>`;
+    }).join('');
+
+    let adminSection = `<div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--muted);font-size:12.5px"><b>Tenant Isolation Active:</b> Global platform keys are managed by Super-Admin only. Your organization channels above are encrypted and isolated to <b>${escapeHtml(SLUG)}</b>.</div>`;
     if(IS_SUPER_ADMIN){
       const webCollabHtml = (st.web_collaborators || []).length
         ? st.web_collaborators.map((m,i)=>`<span class="pill" style="margin:3px">Web #${i+1} (${escapeHtml(m)}) <a href="#" style="color:var(--err-fg);margin-left:6px" onclick="removeCollab('web',${i});return false">&times;</a></span>`).join('')
@@ -1068,11 +1137,12 @@ async function openSection(tab, navEl){
         ? st.telegram_collaborators.map((c,i)=>`<span class="pill" style="margin:3px">${escapeHtml(c)} <a href="#" style="color:var(--err-fg);margin-left:6px" onclick="removeCollab('telegram',${i});return false">&times;</a></span>`).join('')
         : '<span style="color:var(--muted)">None yet</span>';
       adminSection = `
+        <h3 style="margin-top:18px">Global Platform Keys &amp; Cross-Org Accounts (Super-Admin Only)</h3>
+        <div style="margin-bottom:12px">${pills}</div>
         <div style="display:flex;gap:18px;flex-wrap:wrap;background:var(--bg);padding:12px 14px;border-radius:10px;border:1px solid var(--border);margin-bottom:16px">
           <div><b>Web Collaborators:</b> ${webCollabHtml}</div>
           <div><b>Telegram Collaborators:</b> ${tgCollabHtml}</div>
         </div>
-        <h3 style="margin-top:8px">Save API Keys &amp; Add Tenant-Scoped Accounts (Admin Only)</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px">
           <input class="fld" id="k_GROWTH_COLLABORATOR_TOKEN" placeholder="Add Web Account (password or password:slug)">
           <input class="fld" id="k_TELEGRAM_ALLOWED_CHAT_IDS" placeholder="Add Telegram User (chat_id:gl or chat_id:spg)">
@@ -1086,11 +1156,12 @@ async function openSection(tab, navEl){
           <input class="fld" id="k_WHATSAPP_CLOUD_TOKEN" type="password" placeholder="WHATSAPP_CLOUD_TOKEN">
           <input class="fld" id="k_SMTP_PASS" type="password" placeholder="SMTP_PASS">
         </div>
-        <button class="btn" type="button" style="margin-top:14px" onclick="saveKeys()">Save Keys &amp; Accounts</button>`;
+        <button class="btn" type="button" style="margin-top:14px" onclick="saveKeys()">Save Global Keys &amp; Accounts</button>`;
     }
     view.innerHTML = `<div class="panel-card">
-      <h3>Connection Status &amp; Integrations</h3>
-      <div style="margin-bottom:16px">${pills}</div>
+      <h3>Organization Channels — ${escapeHtml(SLUG)} (Encrypted &amp; Tenant-Isolated)</h3>
+      <div style="color:var(--muted);font-size:12.5px;margin-bottom:14px">Connect your organization's Social Media, WhatsApp Business, Telegram Alerts, Phone/SMS, and Email channels. All inbound webhooks and IMAP observers run in <b>strictly observe-only mode</b> (zero automatic replies).</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-bottom:20px">${orgCards}</div>
       <div class="prop-card" style="margin-bottom:16px">
         <div style="flex:1;min-width:260px">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">

@@ -253,6 +253,18 @@ CREATE TABLE IF NOT EXISTS marketing_learnings (
     source_url TEXT DEFAULT '',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS org_connectors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel TEXT NOT NULL UNIQUE,
+    config_enc TEXT NOT NULL,
+    enabled INTEGER DEFAULT 1,
+    status TEXT DEFAULT 'configured',
+    last_tested_at TEXT DEFAULT '',
+    last_test_note TEXT DEFAULT '',
+    updated_by TEXT DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 """
 
 

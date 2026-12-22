@@ -24,6 +24,7 @@ import urllib.request
 
 from .aaas_runtime import get_usage_summary
 from .config import BusinessConfig, list_businesses, load_business
+from .connectors import get_org_connector_secret
 from .db import get_conn, init_db, now_iso
 from .seo_engine import find_gsc_quick_wins
 
@@ -33,10 +34,11 @@ IMAP_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 AUTO_SENDERS = frozenset({"mailer-daemon", "postmaster", "noreply", "no-reply", "donotreply", "do-not-reply"})
 
 
-def send_telegram_alert(text: str) -> dict[str, Any]:
-    """Push an observe-only notification to the configured Admin Telegram chat."""
-    token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-    chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+def send_telegram_alert(text: str, cfg: BusinessConfig | None = None) -> dict[str, Any]:
+    """Push an observe-only notification to the organization's Telegram chat (or global Admin fallback)."""
+    org_tg = get_org_connector_secret(cfg, "telegram") if cfg else {}
+    token = (org_tg.get("bot_token") or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    chat_id = (org_tg.get("chat_id") or os.getenv("TELEGRAM_CHAT_ID") or "").strip()
     if not token or not chat_id:
         return {"status": "skipped", "reason": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured"}
     url = f"https://api.telegram.org/bot{token}/sendMessage"
@@ -134,6 +136,9 @@ def _parse_inbound_email(raw: bytes, uid: str, validity: str, received: str, mai
 
 
 def _resolve_imap_credentials(cfg: BusinessConfig) -> tuple[str, str, str]:
+    org_imap = get_org_connector_secret(cfg, "imap_email")
+    if org_imap.get("user") and org_imap.get("password"):
+        return (org_imap.get("host") or "imap.hostinger.com").strip(), org_imap["user"].strip(), org_imap["password"].strip()
     slug_key = cfg.slug.upper().replace("-", "_")
     host = (os.getenv(f"IMAP_HOST_{slug_key}") or os.getenv("IMAP_HOST") or "imap.hostinger.com").strip()
     user = (os.getenv(f"IMAP_USER_{slug_key}") or "").strip()
@@ -257,8 +262,9 @@ def sync_social_analytics(cfg: BusinessConfig) -> dict[str, Any]:
     results: dict[str, Any] = {}
     slug_key = cfg.slug.upper().replace("-", "_")
 
-    yt_key = (os.getenv("YOUTUBE_API_KEY") or "").strip()
-    yt_channel = (os.getenv(f"YOUTUBE_CHANNEL_ID_{slug_key}") or os.getenv("YOUTUBE_CHANNEL_ID") or "").strip()
+    org_yt = get_org_connector_secret(cfg, "youtube")
+    yt_key = (org_yt.get("api_key") or os.getenv("YOUTUBE_API_KEY") or "").strip()
+    yt_channel = (org_yt.get("channel_id") or os.getenv(f"YOUTUBE_CHANNEL_ID_{slug_key}") or os.getenv("YOUTUBE_CHANNEL_ID") or "").strip()
     if yt_key and yt_channel:
         try:
             url = (
@@ -303,14 +309,17 @@ def sync_social_analytics(cfg: BusinessConfig) -> dict[str, Any]:
     else:
         results["youtube"] = {"status": "not_configured"}
 
+    org_fb = get_org_connector_secret(cfg, "facebook")
+    org_ig = get_org_connector_secret(cfg, "instagram")
+    org_li = get_org_connector_secret(cfg, "linkedin")
     results["meta"] = (
         {"status": "configured_pending_sync"}
-        if (os.getenv("META_PAGE_ACCESS_TOKEN") or "").strip()
+        if (org_fb.get("page_access_token") or org_ig.get("access_token") or (os.getenv("META_PAGE_ACCESS_TOKEN") or "").strip())
         else {"status": "not_configured"}
     )
     results["linkedin"] = (
         {"status": "configured_pending_sync"}
-        if (os.getenv("LINKEDIN_ACCESS_TOKEN") or "").strip()
+        if (org_li.get("access_token") or (os.getenv("LINKEDIN_ACCESS_TOKEN") or "").strip())
         else {"status": "not_configured"}
     )
     return {"business": cfg.slug, "checked_at": now_iso(), "platforms": results}
