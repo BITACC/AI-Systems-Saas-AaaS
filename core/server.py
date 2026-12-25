@@ -25,7 +25,17 @@ from pydantic import BaseModel
 from .config import BusinessConfig, create_business, list_businesses, load_business, assert_guardrails
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
-from .db import build_live_agent_context, get_analytics, get_conn, get_summary, init_db, is_postgres_enabled, now_iso
+from .db import (
+    build_live_agent_context,
+    get_analytics,
+    get_conn,
+    get_summary,
+    init_db,
+    is_postgres_enabled,
+    log_interaction_record,
+    now_iso,
+    upsert_prospect,
+)
 from .aaas_runtime import (
     ActorContext,
     BudgetExceeded,
@@ -147,6 +157,38 @@ class ExternalEventReport(BaseModel):
 
 class OrgConnectorPayload(BaseModel):
     fields: dict = {}
+
+
+class ProspectUpsert(BaseModel):
+    prospect_id: int | None = None
+    company: str = ""
+    country: str = ""
+    industry: str = ""
+    company_size: str = ""
+    contact_person: str = ""
+    role_title: str = ""
+    email: str = ""
+    phone: str = ""
+    linkedin_url: str = ""
+    website: str = ""
+    tier: str = "B"
+    score: int = 60
+    stage: str = "New"
+    next_followup: str = ""
+    notes: str = ""
+    append_notes: bool = True
+
+
+class InteractionCreate(BaseModel):
+    prospect_id: int | None = None
+    company: str = ""
+    channel: str
+    direction: str = "outbound"
+    subject: str = ""
+    body: str
+    agent_model: str = "web"
+    new_stage: str = ""
+    next_followup: str = ""
 
 
 class NewOrganization(BaseModel):
@@ -475,6 +517,31 @@ def api_report_event(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/admin/connectors")
+def api_connectors(x_growth_token: str | None = Header(default=None), growth_session: str | None = Cookie(default=None)):
+    role, scope = resolve_auth(x_growth_token, growth_session)
+    is_super_admin = role == "admin" and scope == "*"
+    status = {
+        k: bool(os.getenv(k, "").strip())
+        for k in ["OPENAI_API_KEY", "GEMINI_API_KEY", "YOUTUBE_API_KEY", "HIGGSFIELD_KEY_ID", *sorted(ALLOWED_ENV_KEYS)]
+    }
+    res = {
+        "role": role,
+        "scope": scope,
+        "is_super_admin": is_super_admin,
+        "status": status,
+        "api_endpoint": "https://growth.predictim-globe.com",
+        "mcp_endpoint": "https://growth.predictim-globe.com/mcp",
+        "auth_header": "Authorization: Bearer <your-password> or X-Growth-Token: <your-password>",
+    }
+    if is_super_admin:
+        web_list = [t.strip() for t in os.getenv("GROWTH_COLLABORATOR_TOKEN", "").split(",") if t.strip()]
+        tg_list = [t.strip() for t in os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "").split(",") if t.strip()]
+        res["web_collaborators"] = [f"{'*' * max(3, len(t) - 2)}{t[-2:]}" if len(t) > 2 else "***" for t in web_list]
+        res["telegram_collaborators"] = tg_list
+    return res
 
 
 @app.get("/api/{slug}/connectors")
@@ -887,30 +954,6 @@ def api_create_organization(
     }
 
 
-@app.get("/api/admin/connectors")
-def api_connectors(x_growth_token: str | None = Header(default=None), growth_session: str | None = Cookie(default=None)):
-    role, scope = resolve_auth(x_growth_token, growth_session)
-    is_super_admin = role == "admin" and scope == "*"
-    status = {
-        k: bool(os.getenv(k, "").strip())
-        for k in ["OPENAI_API_KEY", "HIGGSFIELD_KEY_ID", *sorted(ALLOWED_ENV_KEYS)]
-    }
-    res = {
-        "role": role,
-        "scope": scope,
-        "is_super_admin": is_super_admin,
-        "status": status,
-        "api_endpoint": "https://growth.predictim-globe.com",
-        "auth_header": "X-Growth-Token",
-    }
-    if is_super_admin:
-        web_list = [t.strip() for t in os.getenv("GROWTH_COLLABORATOR_TOKEN", "").split(",") if t.strip()]
-        tg_list = [t.strip() for t in os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "").split(",") if t.strip()]
-        res["web_collaborators"] = [f"{'*' * max(3, len(t) - 2)}{t[-2:]}" if len(t) > 2 else "***" for t in web_list]
-        res["telegram_collaborators"] = tg_list
-    return res
-
-
 @app.post("/api/admin/keys")
 def api_save_keys(body: ApiKeysUpdate, x_growth_token: str | None = Header(default=None), growth_session: str | None = Cookie(default=None)):
     role, scope = resolve_auth(x_growth_token, growth_session)
@@ -1041,6 +1084,66 @@ def api_add_cro(slug: str, item: NewCroItem, x_growth_token: str | None = Header
     cfg = _load_business_or_http(slug)
     new_id = add_experiment(cfg, item.name, item.page_url, item.funnel_stage, item.hypothesis, item.change_summary, item.primary_metric)
     return {"id": new_id, "status": "created"}
+
+
+@app.post("/api/{slug}/prospects")
+def api_upsert_prospect(
+    slug: str,
+    body: ProspectUpsert,
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    tok = x_growth_token
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization.split(" ", 1)[1].strip()
+    require_tenant_access(tok, growth_session, slug)
+    cfg = _load_business_or_http(slug)
+    try:
+        return upsert_prospect(cfg, body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.patch("/api/{slug}/prospects/{prospect_id}")
+def api_patch_prospect(
+    slug: str,
+    prospect_id: int,
+    body: ProspectUpsert,
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    tok = x_growth_token
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization.split(" ", 1)[1].strip()
+    require_tenant_access(tok, growth_session, slug)
+    cfg = _load_business_or_http(slug)
+    data = body.model_dump(exclude_unset=True)
+    data["prospect_id"] = prospect_id
+    try:
+        return upsert_prospect(cfg, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/{slug}/interactions")
+def api_create_interaction(
+    slug: str,
+    body: InteractionCreate,
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    tok = x_growth_token
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization.split(" ", 1)[1].strip()
+    role = require_tenant_access(tok, growth_session, slug)
+    cfg = _load_business_or_http(slug)
+    try:
+        return log_interaction_record(cfg, body.model_dump(), actor=body.agent_model or f"api:{role}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/{slug}/content_pipeline")

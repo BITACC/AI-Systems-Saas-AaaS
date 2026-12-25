@@ -878,6 +878,51 @@ async function disconnectOrgConnector(channel){
   openSection('connect');
 }
 
+async function submitQuickProspect(){
+  const company = (document.getElementById('qp_company')?.value || '').trim();
+  const pid = (document.getElementById('qp_id')?.value || '').trim();
+  if(!company && !pid){ showToast('Enter a Company name or existing Prospect ID.'); return; }
+  const payload = {
+    prospect_id: pid ? Number(pid) : null,
+    company,
+    country: (document.getElementById('qp_country')?.value || '').trim(),
+    contact_person: (document.getElementById('qp_contact')?.value || '').trim(),
+    email: (document.getElementById('qp_email')?.value || '').trim(),
+    phone: (document.getElementById('qp_phone')?.value || '').trim(),
+    website: (document.getElementById('qp_website')?.value || '').trim(),
+    stage: document.getElementById('qp_stage')?.value || 'New',
+    tier: document.getElementById('qp_tier')?.value || 'A',
+    next_followup: (document.getElementById('qp_followup')?.value || '').trim(),
+    notes: (document.getElementById('qp_notes')?.value || '').trim(),
+  };
+  const r = await fetch(`/api/${SLUG}/prospects`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)}).then(x=>x.json());
+  if(r.detail){ showToast('Error: ' + r.detail); return; }
+  showToast(`Prospect #${r.id} (${r.company}) ${r.action}!`);
+  openSection('prospects');
+}
+
+async function submitQuickInteraction(){
+  const channel = (document.getElementById('qi_channel')?.value || '').trim();
+  const body = (document.getElementById('qi_body')?.value || '').trim();
+  if(!channel || !body){ showToast('Enter both Channel and Message/Summary.'); return; }
+  const pid = (document.getElementById('qi_pid')?.value || '').trim();
+  const payload = {
+    prospect_id: pid ? Number(pid) : null,
+    company: (document.getElementById('qi_company')?.value || '').trim(),
+    channel,
+    direction: document.getElementById('qi_dir')?.value || 'outbound',
+    subject: (document.getElementById('qi_subject')?.value || '').trim(),
+    body,
+    new_stage: (document.getElementById('qi_stage')?.value || '').trim(),
+    next_followup: (document.getElementById('qi_followup')?.value || '').trim(),
+    agent_model: 'web-ui',
+  };
+  const r = await fetch(`/api/${SLUG}/interactions`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)}).then(x=>x.json());
+  if(r.detail){ showToast('Error: ' + r.detail); return; }
+  showToast(`Interaction #${r.id} logged (${r.channel}).`);
+  openSection('interactions');
+}
+
 async function createOrg(){
   const slug = (document.getElementById('org_slug')?.value || '').trim().toLowerCase();
   const name = (document.getElementById('org_name')?.value || '').trim();
@@ -1084,11 +1129,10 @@ async function openSection(tab, navEl){
 
   if(tab === 'connect'){
     const [st, orgConn] = await Promise.all([
-      fetch('/api/admin/connectors').then(x=>x.json()),
-      fetch(`/api/${SLUG}/connectors`).then(x=>x.json()),
+      fetch('/api/admin/connectors').then(x=>x.json()).catch(()=>({})),
+      fetch(`/api/${SLUG}/connectors`).then(x=>x.json()).catch(()=>({connectors:[], can_edit:false})),
     ]);
-    if(st.detail){ view.innerHTML = `<div class="panel-card"><b>Access Restricted:</b> ${escapeHtml(st.detail)}</div>`; return; }
-    const pills = Object.entries(st.status).map(([k,ok])=>`<span class="pill ${ok?'ok':'err'}" style="margin:3px">${escapeHtml(k)}: ${ok?'Connected':'Not set'}</span>`).join('');
+    const pills = Object.entries(st.status || {}).map(([k,ok])=>`<span class="pill ${ok?'ok':'err'}" style="margin:3px">${escapeHtml(k)}: ${ok?'Connected':'Not set'}</span>`).join('');
 
     const canEditOrg = !!orgConn.can_edit;
     const orgCards = (orgConn.connectors || []).map(c => {
@@ -1168,12 +1212,13 @@ async function openSection(tab, navEl){
             <span class="pill ok">LIVE</span>
             <b>MCP Server (Model Context Protocol — Streamable HTTP)</b>
           </div>
-          <div class="prop-meta">Endpoint: https://growth.predictim-globe.com/mcp &middot; Auth: Authorization: Bearer &lt;token&gt; or X-Growth-Token</div>
+          <div class="prop-meta">Endpoint: https://growth.predictim-globe.com/mcp &middot; Auth: Authorization: Bearer &lt;your-login-password&gt; or X-Growth-Token: &lt;your-login-password&gt;</div>
+          <div style="font-size:12px;color:var(--muted);margin:6px 0">CRM &amp; Sync Tools: <code>upsert_prospect</code>, <code>log_interaction</code>, <code>query_table</code>, <code>report_external_activity</code>, <code>propose_external_action</code>, <code>list_external_events</code>. REST Sync: <code>POST /api/${escapeHtml(SLUG)}/prospects</code> &amp; <code>POST /api/${escapeHtml(SLUG)}/interactions</code>.</div>
           <pre class="prop-pre">{
   "mcpServers": {
     "spg-growth-aaas": {
       "url": "https://growth.predictim-globe.com/mcp",
-      "headers": { "Authorization": "Bearer &lt;your-admin-or-org-token&gt;" }
+      "headers": { "Authorization": "Bearer &lt;your-org-login-password&gt;" }
     }
   }
 }</pre>
@@ -1202,7 +1247,44 @@ async function openSection(tab, navEl){
   const filterVals = filterKey ? [...new Set(TABLE_ROWS.map(r=>r[filterKey]).filter(Boolean))].sort() : [];
   const filterVals2 = filterKey2 ? [...new Set(TABLE_ROWS.map(r=>r[filterKey2]).filter(Boolean))].sort() : [];
 
-  view.innerHTML = `
+  const quickFormHtml = tab === 'prospects' ? `
+    <div class="panel-card" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <b>Add or Update Prospect (deduplicates by ID or Company Name)</b>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">
+        <input class="fld" id="qp_id" placeholder="Existing ID (optional)">
+        <input class="fld" id="qp_company" placeholder="Company Name *">
+        <input class="fld" id="qp_country" placeholder="Country">
+        <input class="fld" id="qp_contact" placeholder="Contact Person">
+        <input class="fld" id="qp_email" placeholder="Email">
+        <input class="fld" id="qp_phone" placeholder="Phone / WhatsApp">
+        <input class="fld" id="qp_website" placeholder="Website / IG handle">
+        <select class="flt" id="qp_stage"><option>New</option><option>Contacted</option><option>Replied</option><option>Responded</option><option>Quoted</option><option>Won</option></select>
+        <select class="flt" id="qp_tier"><option value="A">Tier A</option><option value="B">Tier B</option><option value="C">Tier C</option></select>
+        <input class="fld" id="qp_followup" placeholder="Next Follow-Up (YYYY-MM-DD)">
+        <input class="fld" id="qp_notes" placeholder="Notes (appended if updating)">
+      </div>
+      <button class="btn" type="button" style="margin-top:10px" onclick="submitQuickProspect()">Save Prospect</button>
+    </div>` : (tab === 'interactions' ? `
+    <div class="panel-card" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <b>Log CRM Interaction (Instagram, WhatsApp, Facebook, Email, Call)</b>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">
+        <input class="fld" id="qi_pid" placeholder="Prospect ID (optional)">
+        <input class="fld" id="qi_company" placeholder="Company Name (lookup)">
+        <input class="fld" id="qi_channel" placeholder="Channel * (e.g. Instagram DM)" value="Instagram DM">
+        <select class="flt" id="qi_dir"><option value="outbound">outbound</option><option value="inbound">inbound</option></select>
+        <input class="fld" id="qi_subject" placeholder="Subject / Summary">
+        <input class="fld" id="qi_stage" placeholder="Update Stage (optional)">
+        <input class="fld" id="qi_followup" placeholder="Next Follow-Up (YYYY-MM-DD)">
+        <input class="fld" id="qi_body" placeholder="Message / Interaction Details *">
+      </div>
+      <button class="btn" type="button" style="margin-top:10px" onclick="submitQuickInteraction()">Log Interaction</button>
+    </div>` : '');
+
+  view.innerHTML = `${quickFormHtml}
     <div class="toolbar">
       <div class="tb-filters">
         <div class="search-wrap">

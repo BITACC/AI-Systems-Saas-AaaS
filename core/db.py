@@ -628,3 +628,160 @@ def build_live_agent_context(cfg: BusinessConfig, role: str = "admin") -> str:
                 sections.append(f"FREIGHT RATES (ADMIN ONLY): {fr}")
 
     return "\n".join(sections)
+
+
+def _table_columns(con, table: str) -> set[str]:
+    if is_postgres_enabled():
+        rows = con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?",
+            (table,),
+        ).fetchall()
+        return {r["column_name"] for r in rows}
+    rows = con.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r["name"] for r in rows}
+
+
+def upsert_prospect(cfg: BusinessConfig, data: dict[str, Any]) -> dict[str, Any]:
+    """Create a new prospect or update an existing one (by prospect_id or case-insensitive company match). Schema-adaptive across tenants."""
+    from .config import assert_guardrails
+
+    init_db(cfg)
+    pid = data.get("prospect_id") or data.get("id")
+    company = str(data.get("company") or "").strip()
+    country = str(data.get("country") or "").strip()
+    if not pid and not company:
+        raise ValueError("Either 'company' or 'prospect_id' is required")
+
+    check_text = " ".join(
+        str(data.get(k) or "")
+        for k in ("company", "country", "industry", "contact_person", "role_title", "email", "notes", "website")
+    )
+    assert_guardrails(cfg, check_text, country=country)
+
+    ts = now_iso()
+    with get_conn(cfg, immediate=True) as con:
+        cols = _table_columns(con, "prospects")
+        # Map canonical fields to whichever column name exists in this tenant's schema
+        mapped: dict[str, Any] = {}
+        aliases = {
+            "phone": ("phone", "phone_whatsapp"),
+            "phone_whatsapp": ("phone_whatsapp", "phone"),
+            "contact_person": ("contact_person", "contact_name"),
+            "next_followup": ("next_followup", "next_follow_up"),
+            "next_follow_up": ("next_follow_up", "next_followup"),
+        }
+        for k, v in data.items():
+            if k in ("slug", "prospect_id", "id", "append_notes") or v is None:
+                continue
+            target = k if k in cols else next((a for a in aliases.get(k, ()) if a in cols), None)
+            if target and str(v).strip() != "":
+                mapped[target] = int(v) if target == "score" else str(v).strip()
+
+        existing = None
+        if pid:
+            existing = con.execute("SELECT * FROM prospects WHERE id = ?", (int(pid),)).fetchone()
+        if not existing and company:
+            existing = con.execute("SELECT * FROM prospects WHERE lower(company) = lower(?)", (company,)).fetchone()
+
+        if existing:
+            ex = dict(existing)
+            sets, vals = [], []
+            for k, v in mapped.items():
+                if k == "notes" and data.get("append_notes", True) and ex.get("notes"):
+                    v = f"{ex['notes']} | {v}"
+                sets.append(f"{k} = ?")
+                vals.append(v)
+            if "updated_at" in cols:
+                sets.append("updated_at = ?")
+                vals.append(ts)
+            vals.append(ex["id"])
+            con.execute(f"UPDATE prospects SET {', '.join(sets)} WHERE id = ?", vals)
+            row = dict(con.execute("SELECT * FROM prospects WHERE id = ?", (ex["id"],)).fetchone())
+            row["action"] = "updated"
+            return row
+
+        # Defaults for new insert
+        if "company" in cols:
+            mapped["company"] = company
+        if "tier" in cols and "tier" not in mapped:
+            mapped["tier"] = "B"
+        if "score" in cols and "score" not in mapped:
+            mapped["score"] = 60
+        if "stage" in cols and "stage" not in mapped:
+            mapped["stage"] = "New"
+        if "updated_at" in cols:
+            mapped["updated_at"] = ts
+        if "created_at" in cols:
+            mapped["created_at"] = ts
+
+        col_list = list(mapped.keys())
+        placeholders = ",".join("?" for _ in col_list)
+        cur = con.execute(
+            f"INSERT INTO prospects ({', '.join(col_list)}) VALUES ({placeholders})",
+            [mapped[c] for c in col_list],
+        )
+        row = dict(con.execute("SELECT * FROM prospects WHERE id = ?", (cur.lastrowid,)).fetchone())
+        row["action"] = "created"
+        return row
+
+
+def log_interaction_record(cfg: BusinessConfig, data: dict[str, Any], actor: str = "api") -> dict[str, Any]:
+    """Log an inbound/outbound interaction (Instagram, WhatsApp, Facebook, Email, Call) and optionally update prospect stage."""
+    from .config import assert_guardrails
+
+    init_db(cfg)
+    channel = str(data.get("channel") or "").strip()
+    body = str(data.get("body") or "").strip()
+    if not channel or not body:
+        raise ValueError("Both 'channel' and 'body' are required")
+
+    direction = str(data.get("direction") or "outbound").strip().lower()
+    subject = str(data.get("subject") or "").strip()
+    agent_model = str(data.get("agent_model") or actor).strip()
+    assert_guardrails(cfg, f"{subject}\n{body}")
+
+    ts = now_iso()
+    pid = data.get("prospect_id")
+    company = str(data.get("company") or "").strip()
+    new_stage = str(data.get("new_stage") or "").strip()
+    next_followup = str(data.get("next_followup") or "").strip()
+
+    with get_conn(cfg, immediate=True) as con:
+        icols = _table_columns(con, "interactions")
+        pcols = _table_columns(con, "prospects")
+        if not pid and company:
+            found = con.execute("SELECT id FROM prospects WHERE lower(company) = lower(?)", (company,)).fetchone()
+            if found:
+                pid = int(found["id"])
+
+        row_data = {
+            "prospect_id": int(pid) if pid else None,
+            "channel": channel,
+            "direction": direction,
+            "subject": subject,
+            "body": body,
+            "agent_model": agent_model,
+            "created_at": ts,
+        }
+        use_cols = [c for c in row_data if c in icols]
+        cur = con.execute(
+            f"INSERT INTO interactions ({', '.join(use_cols)}) VALUES ({','.join('?' for _ in use_cols)})",
+            [row_data[c] for c in use_cols],
+        )
+        if pid and (new_stage or next_followup):
+            sets, vals = [], []
+            if new_stage and "stage" in pcols:
+                sets.append("stage = ?")
+                vals.append(new_stage)
+            fu_col = "next_followup" if "next_followup" in pcols else ("next_follow_up" if "next_follow_up" in pcols else None)
+            if next_followup and fu_col:
+                sets.append(f"{fu_col} = ?")
+                vals.append(next_followup)
+            if "updated_at" in pcols:
+                sets.append("updated_at = ?")
+                vals.append(ts)
+            if sets:
+                vals.append(int(pid))
+                con.execute(f"UPDATE prospects SET {', '.join(sets)} WHERE id = ?", vals)
+        row = dict(con.execute("SELECT * FROM interactions WHERE id = ?", (cur.lastrowid,)).fetchone())
+    return row

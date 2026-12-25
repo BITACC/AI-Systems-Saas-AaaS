@@ -28,7 +28,7 @@ from .aaas_runtime import (
     report_external_activity,
 )
 from .config import list_businesses, load_business
-from .db import get_conn, get_summary, init_db
+from .db import get_conn, get_summary, init_db, log_interaction_record, upsert_prospect
 from .seo_engine import find_gsc_quick_wins
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -37,7 +37,7 @@ SERVER_INFO = {"name": "spg-growth-aaas", "version": "3.0.0"}
 ALLOWED_COLLAB_TABLES = {
     "seo_audits", "gsc_metrics", "cro_experiments", "content_pipeline",
     "social_posts", "prospects", "interactions", "proposals_quotes", "market_intel",
-    "quotes", "social_metrics", "agent_proposals", "external_events",
+    "quotes", "social_metrics", "agent_proposals", "external_events", "marketing_learnings",
 }
 ALLOWED_ADMIN_TABLES = ALLOWED_COLLAB_TABLES | {
     "suppliers_internal", "freight_rates", "suppliers", "supplier_quotes",
@@ -173,6 +173,54 @@ MCP_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "upsert_prospect",
+        "description": "Create a new CRM prospect or update an existing one (matches by prospect_id or case-insensitive company name to prevent duplicates). Enforces business guardrails.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "prospect_id": {"type": "integer", "description": "Existing prospect ID to update (optional)"},
+                "company": {"type": "string"},
+                "country": {"type": "string"},
+                "industry": {"type": "string"},
+                "contact_person": {"type": "string"},
+                "role_title": {"type": "string"},
+                "email": {"type": "string"},
+                "phone": {"type": "string"},
+                "website": {"type": "string"},
+                "linkedin_url": {"type": "string"},
+                "tier": {"type": "string", "description": "A, B, or C"},
+                "score": {"type": "integer"},
+                "stage": {"type": "string", "description": "New, Contacted, Replied, Responded, Quoted, etc."},
+                "next_followup": {"type": "string", "description": "YYYY-MM-DD"},
+                "notes": {"type": "string"},
+            },
+            "required": ["slug"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "log_interaction",
+        "description": "Log an Instagram DM, WhatsApp, Facebook, Email, or Call interaction into the CRM, linked by prospect_id or company name, with optional stage/follow-up update.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "prospect_id": {"type": "integer"},
+                "company": {"type": "string", "description": "Optional company name lookup if prospect_id is omitted"},
+                "channel": {"type": "string", "description": "Instagram DM, WhatsApp Web, Facebook Messenger, Email, Call, etc."},
+                "direction": {"type": "string", "description": "outbound or inbound", "default": "outbound"},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "agent_model": {"type": "string", "default": "muse"},
+                "new_stage": {"type": "string", "description": "Optional stage update for the linked prospect"},
+                "next_followup": {"type": "string", "description": "Optional YYYY-MM-DD follow-up date"},
+            },
+            "required": ["slug", "channel", "body"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -267,6 +315,12 @@ def _execute_tool(name: str, args: dict[str, Any], role: str, scope: str) -> Any
         source = str(args.get("source") or "")
         rows = list_external_events(cfg, limit=limit, source=source)
         return {"business": slug, "count": len(rows), "rows": rows}
+
+    if name == "upsert_prospect":
+        return upsert_prospect(cfg, args)
+
+    if name == "log_interaction":
+        return log_interaction_record(cfg, args, actor=f"mcp:{args.get('agent_model') or role}")
 
     raise KeyError(f"Unknown MCP tool: {name}")
 
