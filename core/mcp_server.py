@@ -112,7 +112,7 @@ MCP_TOOLS = [
     },
     {
         "name": "propose_external_action",
-        "description": "Queue a governed external action (e.g. queue_social_post, log_outreach_email) into the Approval Inbox with idempotency key and server-side guardrails.",
+        "description": "Queue a governed external action (e.g. queue_social_post, log_outreach_email) into the Approval Inbox with idempotency key and server-side guardrails. For videos/images, pass a downloadable link/URL in payload.asset_path (never upload binary media).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -142,7 +142,7 @@ MCP_TOOLS = [
     },
     {
         "name": "report_external_activity",
-        "description": "Default MCP reporting tool for external systems/agents (e.g. Muse) to inform Growth of completed work. Idempotent by (source, idempotency_key), enforces guardrails, and auto-routes known event_types (social_post_published, content_created, content_published, interaction_logged, market_intel, seo_audit_logged, cro_experiment_logged) into native Growth tables.",
+        "description": "Default MCP reporting tool for external systems/agents (e.g. Muse) to inform Growth of completed work. Idempotent by (source, idempotency_key), enforces guardrails, and auto-routes known event_types (social_post_published, social_post_created, content_created, content_published, interaction_logged, market_intel, seo_audit_logged, cro_experiment_logged) into native Growth tables. For videos/images, pass a downloadable link/URL in payload.asset_path or payload.url (never upload binary media).",
         "inputSchema": {
             "type": "object",
             "properties": {

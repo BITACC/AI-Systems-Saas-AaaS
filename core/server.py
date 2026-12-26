@@ -19,8 +19,8 @@ import time
 import uuid
 import requests
 from dotenv import load_dotenv
-from fastapi import Cookie, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi import Cookie, FastAPI, Form, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from .config import BusinessConfig, create_business, list_businesses, load_business, assert_guardrails
 
@@ -1144,113 +1144,6 @@ def api_create_interaction(
         return log_interaction_record(cfg, body.model_dump(), actor=body.agent_model or f"api:{role}")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
-
-ALLOWED_MEDIA_EXTS = frozenset({".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp", ".pdf", ".srt", ".ass"})
-MAX_MEDIA_BYTES = 100 * 1024 * 1024  # 100 MB
-
-
-def _media_dir(cfg: BusinessConfig) -> Path:
-    d = (cfg.db_path.parent.parent / "media").resolve()
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-@app.post("/api/{slug}/media")
-async def api_upload_media(
-    slug: str,
-    request: Request,
-    file: UploadFile = File(...),
-    authorization: str | None = Header(default=None),
-    x_growth_token: str | None = Header(default=None),
-    growth_session: str | None = Cookie(default=None),
-):
-    tok = x_growth_token
-    if not tok and authorization and authorization.lower().startswith("bearer "):
-        tok = authorization.split(" ", 1)[1].strip()
-    require_tenant_access(tok, growth_session, slug)
-    cfg = _load_business_or_http(slug)
-
-    orig_name = Path(file.filename or "upload.bin").name
-    ext = Path(orig_name).suffix.lower()
-    if ext not in ALLOWED_MEDIA_EXTS:
-        raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'. Allowed: {sorted(ALLOWED_MEDIA_EXTS)}")
-
-    safe_stem = "".join(c if (c.isalnum() or c in "-_") else "_" for c in Path(orig_name).stem)[:80] or "media"
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    final_name = f"{stamp}_{uuid.uuid4().hex[:6]}_{safe_stem}{ext}"
-    dest = (_media_dir(cfg) / final_name).resolve()
-    if not dest.is_relative_to(_media_dir(cfg)):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-
-    total = 0
-    with dest.open("wb") as out:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_MEDIA_BYTES:
-                out.close()
-                dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="File exceeds 100 MB limit")
-            out.write(chunk)
-
-    base = str(request.base_url).rstrip("/")
-    if base.startswith("http://") and "predictim-globe.com" in base:
-        base = "https://" + base[len("http://"):]
-    return {
-        "status": "uploaded",
-        "business": slug,
-        "filename": final_name,
-        "size_bytes": total,
-        "url": f"{base}/api/{slug}/media/{final_name}",
-    }
-
-
-@app.get("/api/{slug}/media")
-def api_list_media(
-    slug: str,
-    request: Request,
-    authorization: str | None = Header(default=None),
-    x_growth_token: str | None = Header(default=None),
-    growth_session: str | None = Cookie(default=None),
-):
-    tok = x_growth_token
-    if not tok and authorization and authorization.lower().startswith("bearer "):
-        tok = authorization.split(" ", 1)[1].strip()
-    require_tenant_access(tok, growth_session, slug)
-    cfg = _load_business_or_http(slug)
-    mdir = _media_dir(cfg)
-    base = str(request.base_url).rstrip("/")
-    if base.startswith("http://") and "predictim-globe.com" in base:
-        base = "https://" + base[len("http://"):]
-    items = [
-        {"filename": p.name, "size_bytes": p.stat().st_size, "url": f"{base}/api/{slug}/media/{p.name}"}
-        for p in sorted(mdir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)
-        if p.is_file()
-    ]
-    return {"business": slug, "count": len(items), "files": items[:100]}
-
-
-@app.get("/api/{slug}/media/{filename}")
-def api_get_media(
-    slug: str,
-    filename: str,
-    authorization: str | None = Header(default=None),
-    x_growth_token: str | None = Header(default=None),
-    growth_session: str | None = Cookie(default=None),
-):
-    tok = x_growth_token
-    if not tok and authorization and authorization.lower().startswith("bearer "):
-        tok = authorization.split(" ", 1)[1].strip()
-    require_tenant_access(tok, growth_session, slug)
-    cfg = _load_business_or_http(slug)
-    mdir = _media_dir(cfg)
-    target = (mdir / Path(filename).name).resolve()
-    if not target.is_relative_to(mdir) or not target.exists() or not target.is_file():
-        raise HTTPException(status_code=404, detail="Media file not found")
-    return FileResponse(target)
 
 
 @app.post("/api/{slug}/content_pipeline")
