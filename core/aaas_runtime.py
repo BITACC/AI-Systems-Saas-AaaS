@@ -153,26 +153,98 @@ def get_usage_summary(cfg: BusinessConfig, day_utc: str | None = None) -> dict[s
     }
 
 
+def publish_linkedin_org_post(cfg: BusinessConfig, copy_text: str) -> dict[str, Any]:
+    """
+    Publishes a post STRICTLY as a LinkedIn Organization Page (urn:li:organization:...).
+    Never publishes as a personal profile. Reads org_connectors['linkedin'] first, then .env fallback.
+    """
+    import urllib.request
+    import urllib.error
+    from .connectors import get_org_connector_secret
+
+    org_li = get_org_connector_secret(cfg, "linkedin")
+    token = (org_li.get("access_token") or os.getenv("LINKEDIN_ACCESS_TOKEN") or "").strip()
+    org_urn = (org_li.get("org_urn") or os.getenv("LINKEDIN_ORG_URN") or "").strip()
+    if not token or not org_urn:
+        return {"published_live": False, "reason": "LinkedIn Organization not connected (missing org_urn or access_token)"}
+    if not org_urn.startswith("urn:li:organization:"):
+        return {"published_live": False, "reason": "Blocked by Page-only guardrail: org_urn must start with 'urn:li:organization:'"}
+
+    assert_guardrails(cfg, copy_text)
+    payload = {
+        "author": org_urn,
+        "lifecycleState": "PUBLISHED",
+        "specificContent": {
+            "com.linkedin.ugc.ShareContent": {
+                "shareCommentary": {"text": copy_text},
+                "shareMediaCategory": "NONE",
+            }
+        },
+        "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
+    }
+    req = urllib.request.Request(
+        "https://api.linkedin.com/v2/ugcPosts",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "X-Restli-Protocol-Version": "2.0.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            post_urn = resp.headers.get("x-restli-id") or ""
+            body = resp.read().decode("utf-8", errors="ignore")
+            if not post_urn and body:
+                try:
+                    post_urn = json.loads(body).get("id", "")
+                except Exception:
+                    pass
+            live_url = f"https://www.linkedin.com/feed/update/{post_urn}/" if post_urn else ""
+            return {"published_live": True, "linkedin_post_urn": post_urn, "linkedin_post_url": live_url, "author": org_urn}
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+        return {"published_live": False, "reason": f"LinkedIn API HTTP {exc.code}: {err_body}"}
+    except Exception as exc:
+        return {"published_live": False, "reason": f"LinkedIn API error: {exc}"}
+
+
 def _default_tool_executor(cfg: BusinessConfig, tool_name: str, payload: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
-    """Records approved external actions into the business DB and handoff log."""
+    """Records approved external actions into the business DB and auto-publishes LinkedIn Page posts when API is connected."""
     ts = now_iso()
     if tool_name == "queue_social_post":
+        platform = str(payload.get("platform", "LinkedIn"))
+        copy_text = str(payload.get("copy", ""))
+        asset_path = str(payload.get("asset_path") or payload.get("url") or "")
+        status = "Scheduled"
+        publish_res: dict[str, Any] = {}
+
+        if platform.strip().lower() == "linkedin" and copy_text.strip():
+            publish_res = publish_linkedin_org_post(cfg, copy_text)
+            if publish_res.get("published_live"):
+                status = "Published"
+                if publish_res.get("linkedin_post_url"):
+                    asset_path = publish_res["linkedin_post_url"]
+
         with get_conn(cfg) as con:
             cur = con.execute(
-                "INSERT INTO social_posts (platform, format, language, title, copy, scheduled_at, status, updated_at) "
-                "VALUES (?,?,?,?,?,?,'Scheduled',?)",
+                "INSERT INTO social_posts (platform, format, language, title, copy, asset_path, scheduled_at, status, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 (
-                    payload.get("platform", "LinkedIn"),
+                    platform,
                     payload.get("format", "Technical Post"),
                     payload.get("language", "EN"),
                     payload.get("title", "Approved Agent Post"),
-                    payload.get("copy", ""),
+                    copy_text,
+                    asset_path,
                     payload.get("scheduled_at", ""),
+                    status,
                     ts,
                 ),
             )
             con.commit()
-            res = {"queued_social_post_id": cur.lastrowid, "idempotency_key": idempotency_key}
+            res = {"queued_social_post_id": cur.lastrowid, "idempotency_key": idempotency_key, "status": status, **publish_res}
     elif tool_name == "log_outreach_email":
         with get_conn(cfg) as con:
             cur = con.execute(

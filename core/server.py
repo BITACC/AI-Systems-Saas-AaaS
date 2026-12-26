@@ -45,6 +45,7 @@ from .aaas_runtime import (
     list_external_events,
     list_proposals,
     propose_action,
+    publish_linkedin_org_post,
     reconcile_spend,
     reject_proposal,
     release_reservation,
@@ -1169,6 +1170,35 @@ def api_update_status(slug: str, table: str, row_id: int, body: StatusUpdate, x_
         con.execute(f"UPDATE {table} SET status=?, updated_at=? WHERE id=?", (body.status, now_iso(), row_id))
         con.commit()
     return {"id": row_id, "status": body.status}
+
+
+@app.post("/api/{slug}/social_posts/{row_id}/publish-linkedin")
+def api_publish_linkedin_post(
+    slug: str,
+    row_id: int,
+    authorization: str | None = Header(default=None),
+    x_growth_token: str | None = Header(default=None),
+    growth_session: str | None = Cookie(default=None),
+):
+    tok = x_growth_token
+    if not tok and authorization and authorization.lower().startswith("bearer "):
+        tok = authorization.split(" ", 1)[1].strip()
+    role = require_tenant_access(tok, growth_session, slug)
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="Only Org Admin or Super-Admin can publish LinkedIn posts.")
+    cfg = _load_business_or_http(slug)
+    with get_conn(cfg) as con:
+        row = con.execute("SELECT * FROM social_posts WHERE id = ?", (row_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Social post not found")
+    res = publish_linkedin_org_post(cfg, str(row["copy"] or ""))
+    if res.get("published_live"):
+        with get_conn(cfg, immediate=True) as con:
+            con.execute(
+                "UPDATE social_posts SET status = 'Published', asset_path = ?, updated_at = ? WHERE id = ?",
+                (res.get("linkedin_post_url") or row["asset_path"], now_iso(), row_id),
+            )
+    return {"id": row_id, **res}
 
 
 @app.get("/api/{slug}/{table}")
